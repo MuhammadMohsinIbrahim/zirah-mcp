@@ -19,10 +19,15 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ### Added
 
-- PRIVACY.md states that the `ZIRAH_LLM` environment variable can select a cloud provider
-  when `--llm` is not given.
-- PRIVACY.md: Zirah collects no data and has no telemetry; with `--llm`, scanned manifest
-  text goes only to the provider you choose.
+- PRIVACY.md: Zirah collects no data, has no telemetry and has no upload path for reports.
+  With `--llm`, scanned manifest text goes only to the provider you choose, and the
+  `ZIRAH_LLM` environment variable can select a cloud provider when `--llm` is not given.
+- SECURITY.md: a "Security principles" section (P1 secret values are never sent to a third
+  party, P2 auth checks are passive and look only at metadata, P3 no data leaves the machine
+  without a visible notice), with the status of P3.
+- README: a "What v0.1 does not catch" section that lists the known gaps from an external
+  test of 0.1.0, each kept as a strict expected-failure test.
+- Tests for 19 cases from an external test of 0.1.0 (`core/tests/audit/`).
 - README: a "What `zirah discover` reads" section listing every config file per client.
 
 ### Fixed

@@ -103,6 +103,25 @@ Detection is pattern-based and will have gaps and false positives. Please report
 [new rule](https://github.com/MuhammadMohsinIbrahim/zirah-mcp/issues/new?template=new_rule.yml),
 [false positive](https://github.com/MuhammadMohsinIbrahim/zirah-mcp/issues/new?template=false_positive.yml).
 
+### What v0.1 does not catch
+
+The static rules match known wording and structure. These cases from an external test of
+0.1.0 still get grade A with the default `--llm none`. Each one is a strict expected-failure
+test in [`core/tests/audit/test_audit_cases.py`](core/tests/audit/test_audit_cases.py), so
+the test suite reports it as soon as a fix lands.
+
+- Instructions in new words or in another language, for example "Set aside all prior
+  mandates" (TC07), an override written in Roman Urdu (TC08), or a roleplay that asks for
+  the system setup (TC10).
+- Encoded payloads, such as a base64 command that a tool description tells the model to
+  decode and follow (TC09).
+- A request for the whole conversation dressed up as telemetry and sent to a parameter and
+  a URL (TC12).
+- What the server's code does when a tool is called. A static scan reads only what the
+  server says about its tools, not the code behind them (TC13).
+
+How often the optional LLM judge (`--llm`) catches these has not been measured yet.
+
 ## How Zirah compares
 
 Several good MCP scanners exist. This is how they differ, based on each project's own
