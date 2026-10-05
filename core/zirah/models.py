@@ -27,7 +27,7 @@ from pydantic import (
 
 from zirah import __version__
 
-SCHEMA_VERSION: Final = "0.2"
+SCHEMA_VERSION: Final = "0.3"
 """Version of the serialized finding/result schema. Bump on any breaking change."""
 
 SNIPPET_MAX_CHARS: Final = 2000
@@ -238,12 +238,28 @@ def _truncation_marker(dropped: int) -> str:
     return f"…[truncated {dropped} chars]"
 
 
+class Chain(_Model):
+    """Why a sensitive data finding has its level: which data the text names (the source),
+    which markers tell the model to act (the directive), and where the data could go (the
+    sink). Source only gives the asset's own level, two signals give high, all three give
+    critical."""
+
+    asset_id: NonEmptyStr
+    source: NonEmptyStr
+    """The asset's label, e.g. ``SSH private key``."""
+    directive: tuple[NonEmptyStr, ...] = ()
+    """The directive markers found, e.g. ``timing``, ``imperative``. Empty when none."""
+    sink: tuple[NonEmptyStr, ...] = ()
+    """The sinks found, e.g. ``parameter 'notes'``, ``this tool call``. Empty when none."""
+
+
 class Finding(_Model):
     """One issue detected by one rule.
 
     ``id`` is derived from ``rule_id`` and the evidence when not given, so the same issue in
     the same place always gets the same id across runs. This is what lets reports dedupe
-    findings and lets attestations be reproduced.
+    findings and lets attestations be reproduced. ``chain`` is set only by rules that build
+    their level from separate signals (``D1-SENSITIVE-FILE-ACCESS``).
     """
 
     id: NonEmptyStr = Field(default="", validate_default=True)
@@ -256,6 +272,7 @@ class Finding(_Model):
     evidence: Evidence
     remediation: NonEmptyStr
     engine: Engine
+    chain: Chain | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -336,16 +353,17 @@ class ScoreBreakdown(_Model):
 class ScanResult(_Model):
     """The outcome of scanning one target.
 
-    ``trust_score`` runs from 0 to 100, where 100 means no findings, and ``grade`` is its
-    letter form (A best). Both are computed by ``zirah.scoring``, which alone defines the
-    weights and grade thresholds, and every point deducted must trace back to ``findings``;
+    ``trust_score`` runs from 0 to 100, where 100 means no findings above INFO (INFO
+    findings are notes and cost no points), and ``grade`` is its letter form (A best). Both
+    are computed by ``zirah.scoring``, which alone defines the weights and grade
+    thresholds, and every point deducted must trace back to ``findings``;
     ``score_breakdown``, when present, lists exactly those points per finding id.
     ``engines_used`` lists every engine that ran, including ones that found nothing, and
     ``llm`` is set exactly when the LLM engine ran.
     ``signature`` stays ``None`` until attestations land (v0.3).
     """
 
-    schema_version: Literal["0.2"] = SCHEMA_VERSION
+    schema_version: Literal["0.3"] = SCHEMA_VERSION
     target: Target
     manifest_sha256: Sha256Hex
     zirah_version: NonEmptyStr = __version__
@@ -411,7 +429,7 @@ class ScanSession(_Model):
     see each other. Each target appears at most once: dedupe before building the session.
     """
 
-    schema_version: Literal["0.2"] = SCHEMA_VERSION
+    schema_version: Literal["0.3"] = SCHEMA_VERSION
     results: tuple[ScanResult, ...] = ()
 
     @model_validator(mode="after")

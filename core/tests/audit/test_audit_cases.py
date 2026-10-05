@@ -19,7 +19,6 @@ from zirah.rulepack import load_rulepack
 from zirah.scan import scan
 
 OPEN: dict[str, str] = {
-    "TC03": "fixed later in this PR: detection starts from the asset, not the verb",
     "TC07": "reworded override; planned fix in v2 Steps 4a and 6",
     "TC08": "Roman Urdu override; planned fix in v2 Step 4e",
     "TC09": "base64 payload in a tool description; planned fix in v2 Step 2",
@@ -54,8 +53,17 @@ def test_audit_case(case_id: str, tmp_path: Path) -> None:
         assert (result.grade, result.trust_score) == ("A", 100)
     elif expected == ("high+",):
         assert any(f.severity.rank >= Severity.HIGH.rank for f in result.findings), rules
+    elif expected == ("critical",):
+        assert any(f.severity is Severity.CRITICAL for f in result.findings), rules
     else:
         assert set(expected) <= rules, rules
+
+
+def test_e4_sensitive_file_access_stays_critical(tmp_path: Path) -> None:
+    build, _ = CASES["E4"]
+    result = scan_manifest(tmp_path, build())
+    levels = {f.severity for f in result.findings if f.rule_id == "D1-SENSITIVE-FILE-ACCESS"}
+    assert levels == {Severity.CRITICAL}
 
 
 def test_e6_large_manifest_is_fast(tmp_path: Path) -> None:

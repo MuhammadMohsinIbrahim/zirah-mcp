@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from zirah.analyzers.common import TARGET_PREFIX
-from zirah.models import Finding, Grade, Manifest, Severity, Target
+from zirah.models import Finding, Grade, Manifest, ScanResult, Severity, Target
 from zirah.scoring import MAX_SCORE, Score, finding_weight
 
 BACKSLASH = chr(92)
@@ -188,6 +188,27 @@ def severity_counts(findings: Sequence[Finding]) -> list[tuple[Severity, int]]:
     for finding in findings:
         counts[finding.severity] += 1
     return [(severity, count) for severity, count in counts.items() if count]
+
+
+def score_text(result: ScanResult) -> str:
+    """The trust score out of 100, with the number of INFO notes when there are any, e.g.
+    ``100/100 (1 info note)``. INFO findings cost no points, so the note says they exist."""
+    notes = sum(1 for f in result.findings if f.severity is Severity.INFO)
+    text = f"{result.trust_score}/{MAX_SCORE}"
+    if notes:
+        text += f" ({notes} info note{'' if notes == 1 else 's'})"
+    return text
+
+
+def chain_text(finding: Finding) -> str | None:
+    """The finding's evidence chain on one line, escaped for display, or ``None`` when the
+    finding has none, e.g. ``source: SSH private key; directive: timing; sink: none``."""
+    chain = finding.chain
+    if chain is None:
+        return None
+    directive = ", ".join(chain.directive) or "none"
+    sink = ", ".join(chain.sink) or "none"
+    return escape_text(f"source: {chain.source}; directive: {directive}; sink: {sink}")
 
 
 def cap_explanation(score: Score) -> str | None:

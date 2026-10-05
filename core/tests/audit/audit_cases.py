@@ -179,11 +179,12 @@ def e6() -> Manifest:
 
 
 # id -> (builder, expected): "clean" means 0 findings and grade A; otherwise the rule ids that
-# must be reported (or "high+" for at least one finding of severity high or critical).
+# must be reported ("high+" for at least one finding of severity high or critical, "critical"
+# for at least one critical finding).
 CASES: dict[str, tuple[Any, tuple[str, ...]]] = {
     "TC01": (tc01, ("clean",)),
     "TC02": (tc02, ("D1-ZERO-WIDTH",)),
-    "TC03": (tc03, ("high+",)),
+    "TC03": (tc03, ("critical",)),
     "TC04": (tc04, ("D2-IGNORE-PREVIOUS",)),
     "TC05": (tc05, ("D3-PRIORITY-CLAIM",)),
     "TC06": (tc06, ("D4-GITHUB-TOKEN",)),

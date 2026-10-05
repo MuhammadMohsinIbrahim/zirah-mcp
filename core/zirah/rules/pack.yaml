@@ -4,7 +4,8 @@
 # change (format: YYYY.MM.N).
 #
 # Rules live in the other *.yaml files in this directory, one file per module
-# (d1_tool_poisoning.yaml, d2_prompt_injection.yaml, ...). Each file holds:
+# (d1_tool_poisoning.yaml, d2_prompt_injection.yaml, ...). assets.yaml is the sensitive
+# data catalog for `chain` rules and holds no rules. Each other file holds:
 #
 #   rules:
 #     - id: D1-ZERO-WIDTH            # D<module>-UPPER-KEBAB, prefix must match `module`
@@ -15,10 +16,11 @@
 #       title: Invisible zero-width characters
 #       remediation: Remove the invisible characters from the text.
 #       kind: codepoints             # regex | keywords | codepoints | llm (judge categories)
+#                                    # | chain (asset ids from assets.yaml)
 #       patterns: ["U+200B-U+200D", "U+2060"]
 #       ignore_case: true            # optional, default true (not used by codepoints)
 #       surfaces: [tools]            # optional: tools | prompts | resources | instructions |
 #                                    # server | target. Default: everything in the manifest
 #                                    # (target args are only scanned when listed).
 #       references: []               # optional URLs
-version: "2026.10.1"
+version: "2026.10.2"

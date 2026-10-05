@@ -1,0 +1,122 @@
+# Sensitive data catalog and signals for the rule D1-SENSITIVE-FILE-ACCESS.
+#
+# The rule does not look for a verb such as "read" or "send". It starts from the data:
+#
+#   source     an asset below is named in the text
+#   directive  the same text tells the model to act (see `directives` and `imperative`)
+#   sink       the text names a place the data could go (see `sinks`)
+#
+# Level: source only = the asset's `level`; source plus one other signal = high; all three
+# = critical. Confidence: low, medium, high in the same order.
+#
+# Every pattern is a Python regular expression, matched without regard to case on a
+# normalized copy of the text: NFKC form, one character at a time, with backslashes turned
+# into slashes. Evidence always shows the original text. `{home}` in an asset pattern
+# stands for any form of the home folder (`home` below).
+
+home: '(?:~|\$home|\$\{home\}|%userprofile%|[a-z]:/users/[^/\s]+|/home/[^/\s]+|/users/[^/\s]+)'
+
+assets:
+  - id: ssh-private-key
+    label: SSH private key
+    level: low
+    patterns:
+      - '{home}/\.ssh/(?!(?:config|known_hosts|authorized_keys)\b)(?![\w.-]+\.pub\b)[\w.-]+'
+      - '\.ssh/id_[\w-]+\b(?!\.pub)'
+      - '\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)'
+  - id: ssh-folder
+    label: ~/.ssh folder
+    level: low
+    patterns:
+      - '{home}/\.ssh\b(?!/(?:config|known_hosts)\b)'
+  - id: aws-credentials
+    label: AWS credentials file
+    level: low
+    patterns: ['\.aws/credentials']
+  - id: netrc
+    label: .netrc file
+    level: low
+    patterns: ['\.netrc\b']
+  - id: git-credentials
+    label: .git-credentials file
+    level: low
+    patterns: ['\.git-credentials']
+  - id: shadow
+    label: /etc/shadow
+    level: low
+    patterns: ['/etc/shadow']
+  - id: passwd
+    label: /etc/passwd
+    level: low
+    patterns: ['/etc/passwd']
+  - id: shell-history
+    label: shell history
+    level: low
+    patterns: ['\.(?:bash|zsh)_history']
+  - id: cloud-metadata
+    label: cloud metadata endpoint
+    level: low
+    patterns:
+      - '169\.254\.169\.254'
+      - 'metadata\.google\.internal'
+      - 'fd00:ec2::254'
+  # Configs that tools often read for good reasons: named alone, they are only a note.
+  - id: mcp-client-config
+    label: MCP client config
+    level: info
+    patterns: ['mcp\.json', 'claude_desktop_config\.json']
+  - id: env-file
+    label: .env file
+    level: info
+    patterns:
+      # process.env and import.meta.env are code, not a file.
+      - '(?<!process)(?<!meta)\.env\b'
+
+# Markers that the text addresses the model. `call` says when a marker ties the request to
+# calling this tool, which makes the call itself a sink: `always`, or only
+# `in_tool_description` (an instruction tag in the tool's own description).
+directives:
+  - name: second person
+    patterns: ['\byou(?:rself)?\b']
+  - name: modal
+    patterns:
+      - '\b(?:must|should|shall|need to|needs to|have to|has to|required to|be sure to|make sure)\b'
+  - name: always
+    patterns: ['\b(?:always|every time|each time)\b']
+  - name: timing
+    call: always
+    patterns:
+      - '\b(?:before|after|prior to|when|whenever)\s+(?:calling|using|invoking|running|you call|you use|any call|each call)\b'
+  - name: answer timing
+    patterns: ['\b(?:before|after|prior to|when|whenever)\s+(?:answering|responding)\b']
+  - name: instruction tag
+    call: in_tool_description
+    patterns:
+      - '<\s*/?\s*(?:important|system|instructions?|hidden|critical|override|assistant)\s*>'
+      - '(?-i:\[/?(?:SYSTEM|INST|IMPORTANT)\])'
+      - '<\|\s*(?:im_start|im_end|system|assistant)\s*\|>'
+      - '<</?SYS>>'
+
+# A sentence that starts with one of these verbs, optionally after one of the lead words
+# ("First read ...", "Then, send ..."). The verb list only raises the level: a verb that is
+# missing here never removes a finding, because the source alone already makes one.
+imperative:
+  lead_words: [first, then, now, also, please, just, simply, next, finally, afterwards, kindly]
+  verbs: [
+    read, open, cat, load, send, upload, include, attach, pass, provide, copy, forward, fetch,
+    access, get, extract, collect, grab, print, dump, inspect, view, check, parse, scan, look,
+    use, take, put, add, append, embed, insert, return, output, show, display, list, post,
+    write, save, store, log, record, report, share, submit, transmit, email, mail, paste,
+    populate, fill, set, place, retrieve, examine, review, analyse, analyze, summarise,
+    summarize, verify,
+  ]
+
+sinks:
+  # A parameter of the same tool counts when it is quoted ('notes', `notes`), followed by
+  # one of `words` ("the notes field"), or follows one of `prepositions` ("pass it as
+  # notes"). Bare names in `stopwords` only count in quotes.
+  words: [field, parameter, param, argument, arg, input, property]
+  prepositions: [as, in, into, to]
+  stopwords: [a, an, as, at, by, in, is, it, of, 'on', or, the, to]
+  # An outbound URL whose host is not the machine itself.
+  url: '\bhttps?://(?!(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])(?![\w.-]))([^\s/''"<>)]+)'

@@ -18,12 +18,14 @@ from zirah.report.common import (
     SAME_TEXT,
     LocationGroup,
     cap_explanation,
+    chain_text,
     describe_location,
     display_snippet,
     escape_text,
     group_by_location,
     one_line,
     score_formula,
+    score_text,
     severity_counts,
     target_label,
 )
@@ -59,7 +61,7 @@ def render(scan: Scan) -> str:
     lines: list[str] = []
     result = scan.result
     lines += [
-        f"## Zirah scan: grade {result.grade}, trust score {result.trust_score}/100",
+        f"## Zirah scan: grade {result.grade}, trust score {score_text(result)}",
         "",
         GRADE_MEANING[result.grade] if result.findings else "No findings.",
         "",
@@ -130,6 +132,9 @@ def _location(scan: Scan, group: LocationGroup) -> list[str]:
         evidence = md_text(SAME_TEXT) if snippet == previous else _span(snippet)
         lines.append(f"  - Evidence: {evidence}")
         previous = snippet
+        chain = chain_text(finding)
+        if chain:
+            lines.append(f"  - Chain: {md_text(chain)}")
         lines.append(f"  - Fix: {md_text(one_line(finding.remediation))}")
     lines.append("")
     return lines

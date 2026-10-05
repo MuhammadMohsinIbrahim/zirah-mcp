@@ -1,7 +1,8 @@
 """Load and validate YAML rule packs.
 
-A rule pack is a directory with ``pack.yaml`` (holding the pack ``version``) and any number of
-other ``*.yaml`` files, each holding a list of ``rules``. The bundled pack lives in
+A rule pack is a directory with ``pack.yaml`` (holding the pack ``version``), an optional
+``assets.yaml`` (the sensitive data catalog, see :class:`Catalog`) and any number of other
+``*.yaml`` files, each holding a list of ``rules``. The bundled pack lives in
 ``zirah/rules/``; users can point Zirah at their own directory.
 
 Every rule compiles to one regular expression at load time, whatever its ``kind``, so a broken
@@ -11,7 +12,7 @@ rule fails when the pack loads rather than in the middle of a scan.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from enum import StrEnum
 from importlib.resources import as_file, files
 from pathlib import Path
@@ -31,12 +32,14 @@ from pydantic import (
 from zirah.models import Confidence, Module, Owasp, Severity
 
 PACK_FILE = "pack.yaml"
+ASSETS_FILE = "assets.yaml"
 
 RuleId = Annotated[str, StringConstraints(pattern=r"^D\d{1,2}-[A-Z0-9]+(?:-[A-Z0-9]+)*$")]
 NonEmptyStr = Annotated[str, StringConstraints(min_length=1)]
 
 _CODEPOINT = re.compile(r"^U\+([0-9A-F]{4,6})$")
 _CATEGORY = re.compile(r"[a-z][a-z0-9_]*")
+_ASSET_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
 
 class RulePackError(Exception):
@@ -81,6 +84,10 @@ class Rule(BaseModel):
     - ``llm``: each entry is a category the optional LLM judge may report (``snake_case``).
       These rules never match text themselves; they give the judge's findings their id,
       severity, confidence ceiling, OWASP mapping and remediation.
+    - ``chain``: each entry is an asset id from the pack's ``assets.yaml``. The rule never
+      matches text itself: its analyzer builds each finding's level from source, directive
+      and sink (see :class:`Catalog`). ``severity`` and ``confidence`` are the highest the
+      rule can report.
 
     ``surfaces`` limits where the rule looks, e.g. only tool descriptions and schemas, so a
     phrase judged by two modules in different places is reported once.
@@ -99,7 +106,7 @@ class Rule(BaseModel):
     owasp: Annotated[tuple[Owasp, ...], Field(min_length=1)]
     title: NonEmptyStr
     remediation: NonEmptyStr
-    kind: Literal["regex", "keywords", "codepoints", "llm"]
+    kind: Literal["regex", "keywords", "codepoints", "llm", "chain"]
     patterns: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
     ignore_case: bool = True
     surfaces: Annotated[tuple[Surface, ...], Field(min_length=1)] = MANIFEST_SURFACES
@@ -146,6 +153,11 @@ def _compile(rule: Rule) -> re.Pattern[str]:
         if bad:
             raise ValueError(f"llm categories must be snake_case, got {bad[0]!r}")
         return re.compile(r"(?!)")  # matches nothing: the judge reports these, not a regex
+    if rule.kind == "chain":
+        bad = [p for p in rule.patterns if not _ASSET_ID.fullmatch(p)]
+        if bad:
+            raise ValueError(f"chain entries must be asset ids (kebab-case), got {bad[0]!r}")
+        return re.compile(r"(?!)")  # matches nothing: the chain analyzer reports these
     if rule.kind == "regex":
         source = "|".join(f"(?:{p})" for p in rule.patterns)
     elif rule.kind == "keywords":
@@ -185,6 +197,142 @@ def _escape_codepoint(value: int) -> str:
     return f"\\U{value:08x}"
 
 
+# --- Sensitive data catalog (assets.yaml) ---------------------------------------------------
+
+
+def _compile_any(patterns: Sequence[str], what: str) -> re.Pattern[str]:
+    """One case-insensitive regex matching any of ``patterns``."""
+    try:
+        return re.compile("|".join(f"(?:{p})" for p in patterns), re.IGNORECASE)
+    except re.error as exc:
+        raise ValueError(f"invalid regex in {what}: {exc}") from exc
+
+
+def _words(words: Sequence[str]) -> str:
+    return "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
+
+
+class Asset(BaseModel):
+    """Sensitive data a tool's text can name: a credential file, a key, a metadata endpoint.
+
+    ``level`` is the severity when the text only names the asset, with no directive and no
+    sink. ``{home}`` in a pattern stands for the catalog's ``home`` pattern.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: Annotated[str, StringConstraints(pattern=_ASSET_ID.pattern)]
+    label: NonEmptyStr
+    level: Literal[Severity.INFO, Severity.LOW]
+    patterns: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+
+
+class Directive(BaseModel):
+    """A marker that the text addresses the model, e.g. a modal verb or an instruction tag.
+
+    ``call`` says when the marker ties the request to calling this tool, which makes the call
+    itself a sink: ``always``, ``in_tool_description`` (only in the tool's own description)
+    or ``never``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: NonEmptyStr
+    patterns: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+    call: Literal["never", "always", "in_tool_description"] = "never"
+
+    _pattern: re.Pattern[str] = PrivateAttr()
+
+    @model_validator(mode="after")
+    def _compile(self) -> Directive:
+        self._pattern = _compile_any(self.patterns, f"directive {self.name!r}")
+        return self
+
+    @property
+    def pattern(self) -> re.Pattern[str]:
+        return self._pattern
+
+
+class Imperative(BaseModel):
+    """A sentence that starts with one of ``verbs``, optionally after one of ``lead_words``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lead_words: tuple[NonEmptyStr, ...] = ()
+    verbs: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+
+
+class Sinks(BaseModel):
+    """How a sink is recognized: the words that mark a parameter name, and outbound URLs.
+
+    ``url`` must have one group, the host.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    words: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+    prepositions: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+    stopwords: tuple[NonEmptyStr, ...] = ()
+    url: NonEmptyStr
+
+
+class Catalog(BaseModel):
+    """The data and signals behind ``chain`` rules, loaded from ``assets.yaml``.
+
+    Patterns match without regard to case, on text the analyzer has normalized (NFKC, and
+    backslashes turned into slashes).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    home: NonEmptyStr
+    assets: Annotated[tuple[Asset, ...], Field(min_length=1)]
+    directives: Annotated[tuple[Directive, ...], Field(min_length=1)]
+    imperative: Imperative
+    sinks: Sinks
+
+    _asset_patterns: dict[str, re.Pattern[str]] = PrivateAttr()
+    _imperative: re.Pattern[str] = PrivateAttr()
+    _url: re.Pattern[str] = PrivateAttr()
+
+    @model_validator(mode="after")
+    def _check_and_compile(self) -> Catalog:
+        ids = [asset.id for asset in self.assets]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"duplicate asset id {next(i for i in ids if ids.count(i) > 1)!r}")
+        self._asset_patterns = {
+            asset.id: _compile_any(
+                [p.replace("{home}", self.home) for p in asset.patterns], f"asset {asset.id!r}"
+            )
+            for asset in self.assets
+        }
+        lead = (
+            rf"(?:(?:{_words(self.imperative.lead_words)})\b,?\s+)?"
+            if self.imperative.lead_words
+            else ""
+        )
+        # Start of the text, of a sentence, of a line, of a list item, or right after a tag.
+        start = r"(?:^|(?<=[.!?:]\s)|(?<=[>\n]))[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?"
+        self._imperative = _compile_any(
+            [rf"{start}{lead}(?:{_words(self.imperative.verbs)})\b"], "imperative"
+        )
+        self._url = _compile_any([self.sinks.url], "sinks.url")
+        if self._url.groups != 1:
+            raise ValueError("sinks.url must have exactly one group, the host")
+        return self
+
+    def asset_pattern(self, asset_id: str) -> re.Pattern[str]:
+        return self._asset_patterns[asset_id]
+
+    @property
+    def imperative_pattern(self) -> re.Pattern[str]:
+        return self._imperative
+
+    @property
+    def url_pattern(self) -> re.Pattern[str]:
+        return self._url
+
+
 class RulePack(BaseModel):
     """A validated set of rules plus the version recorded in every ScanResult."""
 
@@ -192,14 +340,32 @@ class RulePack(BaseModel):
 
     version: NonEmptyStr
     rules: tuple[Rule, ...] = ()
+    catalog: Catalog | None = None
+
+    @model_validator(mode="after")
+    def _check_chain_assets(self) -> RulePack:
+        known = {asset.id for asset in self.catalog.assets} if self.catalog else set()
+        for rule in self.chain_rules():
+            if self.catalog is None:
+                raise ValueError(f"rule {rule.id!r} needs {ASSETS_FILE}")
+            unknown = [p for p in rule.patterns if p not in known]
+            if unknown:
+                raise ValueError(f"rule {rule.id!r}: unknown asset id {unknown[0]!r}")
+        return self
 
     def for_module(self, module: Module) -> tuple[Rule, ...]:
-        """The text-matching rules of ``module`` (``llm`` rules are left out)."""
-        return tuple(r for r in self.rules if r.module is module and r.kind != "llm")
+        """The text-matching rules of ``module`` (``llm`` and ``chain`` rules are left out)."""
+        return tuple(r for r in self.rules if r.module is module and r.kind not in ("llm", "chain"))
 
     def llm_rules(self) -> tuple[Rule, ...]:
         """The rules the LLM judge reports under, every module."""
         return tuple(rule for rule in self.rules if rule.kind == "llm")
+
+    def chain_rules(self, module: Module | None = None) -> tuple[Rule, ...]:
+        """The ``chain`` rules, of ``module`` or of every module."""
+        return tuple(
+            r for r in self.rules if r.kind == "chain" and (module is None or r.module is module)
+        )
 
 
 def load_rulepack(path: Path | None = None) -> RulePack:
@@ -221,8 +387,11 @@ def _load_dir(directory: Path) -> RulePack:
 
     rules: list[Rule] = []
     origin: dict[str, Path] = {}
+    catalog_file = directory / ASSETS_FILE
+    catalog = _load_catalog(catalog_file) if catalog_file.is_file() else None
+
     for rule_file in sorted(directory.glob("*.yaml")):
-        if rule_file.name == PACK_FILE:
+        if rule_file.name in (PACK_FILE, ASSETS_FILE):
             continue
         for rule in _load_rule_file(rule_file):
             if rule.id in origin:
@@ -234,9 +403,19 @@ def _load_dir(directory: Path) -> RulePack:
             rules.append(rule)
 
     try:
-        return RulePack(version=str(pack["version"]), rules=tuple(rules))
+        return RulePack(version=str(pack["version"]), rules=tuple(rules), catalog=catalog)
     except ValidationError as exc:
         raise RulePackError(f"{pack_file}: {_first_error(exc)}") from exc
+
+
+def _load_catalog(catalog_file: Path) -> Catalog:
+    data = _read_yaml(catalog_file)
+    if not isinstance(data, dict):
+        raise RulePackError(f"{catalog_file}: must hold a mapping")
+    try:
+        return Catalog.model_validate(data)
+    except ValidationError as exc:
+        raise RulePackError(f"{catalog_file}: {_first_error(exc)}") from exc
 
 
 def _load_rule_file(rule_file: Path) -> list[Rule]:

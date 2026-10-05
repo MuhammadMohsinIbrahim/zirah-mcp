@@ -9,6 +9,7 @@ about that module.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,6 +17,8 @@ from typing import Any
 from zirah.analyzers.base import Analyzer, ScanContext
 from zirah.models import Engine, Evidence, Finding, Manifest, Module, Target
 from zirah.rulepack import Rule, Surface, secret_spans
+
+BACKSLASH = chr(92)
 
 CONTEXT_CHARS = 60
 """Characters of surrounding text kept on each side of a match in a finding's snippet."""
@@ -109,6 +112,40 @@ def _walk(value: Any, path: tuple[str | int, ...], surface: Surface) -> Iterator
 
 
 Span = tuple[int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class Normalized:
+    """A normalized copy of a text, with a map back to the original characters."""
+
+    text: str
+    origin: tuple[int, ...]
+    """For each character of ``text``, the index of the original character it came from."""
+    source_length: int
+
+    def original_span(self, start: int, end: int) -> Span:
+        """The span in the original text that ``text[start:end]`` came from."""
+        if start >= end:
+            pos = self.origin[start] if start < len(self.origin) else self.source_length
+            return pos, pos
+        return self.origin[start], self.origin[end - 1] + 1
+
+
+def normalize(text: str, *, slashes: bool = False) -> Normalized:
+    """``text`` in NFKC form, built one character at a time so every character maps back to
+    the original. With ``slashes``, backslashes become slashes (Windows paths)."""
+    if text.isascii():  # NFKC leaves ASCII as it is
+        folded = text.replace(BACKSLASH, "/") if slashes else text
+        return Normalized(folded, tuple(range(len(text))), len(text))
+    parts: list[str] = []
+    origin: list[int] = []
+    for index, char in enumerate(text):
+        form = unicodedata.normalize("NFKC", char)
+        if slashes:
+            form = form.replace(BACKSLASH, "/")
+        parts.append(form)
+        origin += [index] * len(form)
+    return Normalized("".join(parts), tuple(origin), len(text))
 
 
 def context_snippet(text: str, start: int, end: int, keep_whole: Sequence[Span] = ()) -> str:

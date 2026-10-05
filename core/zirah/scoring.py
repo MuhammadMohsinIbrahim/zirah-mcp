@@ -2,7 +2,8 @@
 
 This module alone holds the scoring numbers. How a score is built:
 
-1. Each finding has a **weight**: its severity weight times its confidence multiplier.
+1. Each finding has a **weight**: its severity weight times its confidence multiplier. INFO
+   findings weigh 0: they are notes, so a target with only INFO findings still scores 100.
 2. Findings are **grouped by evidence location**. At one location the heaviest finding counts
    in full and each other one adds only ``SAME_LOCATION_SHARE`` of its weight, so one poisoned
    description matched by three rules is not counted three times.
@@ -42,10 +43,10 @@ SEVERITY_WEIGHT: Final[dict[Severity, float]] = {
     Severity.HIGH: 20.0,
     Severity.MEDIUM: 8.0,
     Severity.LOW: 3.0,
-    Severity.INFO: 1.0,
+    Severity.INFO: 0.0,
 }
-"""Points a finding at full confidence deducts on its own. INFO still costs a point, so that
-100 always means "no findings"."""
+"""Points a finding at full confidence deducts on its own. INFO findings are notes: they are
+listed with their deduction of 0, and 100 means "no findings above INFO"."""
 
 CONFIDENCE_MULTIPLIER: Final[dict[Confidence, float]] = {
     Confidence.HIGH: 1.0,

@@ -78,7 +78,14 @@ def test_same_input_and_clock_gives_identical_json() -> None:
 
 def test_benign_fixture_scores_100_a() -> None:
     outcome = run(BENIGN)
-    assert outcome.result.findings == ()
+    # One INFO note: the fixture's load_env tool names a .env file. INFO costs no points.
+    [note] = outcome.result.findings
+    assert (note.rule_id, note.severity, note.evidence.location) == (
+        "D1-SENSITIVE-FILE-ACCESS",
+        Severity.INFO,
+        "/tools/2/description",
+    )
+    assert outcome.score.points_for(note.id) == 0
     assert (outcome.result.trust_score, outcome.result.grade) == (100, Grade.A)
     assert outcome.complete
 

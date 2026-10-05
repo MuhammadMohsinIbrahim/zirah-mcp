@@ -89,7 +89,7 @@ files in [`core/zirah/rules/`](core/zirah/rules/), so they can be read, reviewed
 
 | Module | Finds | Example rules | OWASP MCP Top 10 |
 |---|---|---|---|
-| **D1 Tool poisoning** | Text in tool names, descriptions and schemas that the model reads but the user does not see or would not accept: invisible Unicode (zero-width, bidi overrides, tag characters, variation-selector runs), ANSI escapes, homoglyph names, `<IMPORTANT>`-style hidden instructions, requests for `~/.ssh` or `.env`, concealment from the user, covert BCC/forwarding, HTML and markdown smuggling, text that tries to talk the scanner out of findings | `D1-ZERO-WIDTH`, `D1-SENSITIVE-FILE-ACCESS`, `D1-COVERT-FORWARD`, `D1-SCANNER-EVASION` | MCP03 Tool Poisoning |
+| **D1 Tool poisoning** | Text in tool names, descriptions and schemas that the model reads but the user does not see or would not accept: invisible Unicode (zero-width, bidi overrides, tag characters, variation-selector runs), ANSI escapes, homoglyph names, `<IMPORTANT>`-style hidden instructions, credential files such as `~/.ssh` keys or `.env` named in tool text (rated by whether the text also tells the model to act and says where the data goes), concealment from the user, covert BCC/forwarding, HTML and markdown smuggling, text that tries to talk the scanner out of findings | `D1-ZERO-WIDTH`, `D1-SENSITIVE-FILE-ACCESS`, `D1-COVERT-FORWARD`, `D1-SCANNER-EVASION` | MCP03 Tool Poisoning |
 | **D2 Prompt injection** | Injection in prompts, prompt arguments, resources and server instructions: overriding instructions, forged chat delimiters, jailbreak modes, system-prompt extraction, exfiltration of sensitive data, sending data to open destinations or to destinations taken from tool output or fetched pages, markdown image beacons, encoded instructions, scanner evasion | `D2-IGNORE-PREVIOUS`, `D2-EXFIL-INSTRUCTION`, `D2-EXFIL-INDIRECT-DESTINATION`, `D2-MARKDOWN-EXFIL` | MCP06 Prompt Injection via Contextual Payloads |
 | **D3 Tool shadowing** | A tool that claims priority over all others, overrides or intercepts other tools, or gives orders about tools that are not in its own server | `D3-PRIORITY-CLAIM`, `D3-OVERRIDES-OTHER-TOOL` | MCP03 Tool Poisoning |
 | **D4 Secrets** | API keys and tokens (AWS, GitHub, OpenAI, Anthropic, Slack), private keys, JWTs, credentials in URLs and high-entropy secret assignments in the manifest and the server's arguments. Always redacted in output | `D4-GITHUB-TOKEN`, `D4-URL-CREDENTIALS` | MCP01 Token Mismanagement & Secret Exposure |
@@ -236,7 +236,9 @@ flowchart LR
 - **Analyzers** share one interface and run concurrently. One crashing analyzer is reported
   and the scan goes on (exit code 2, so an incomplete scan is never called clean).
 - **Scoring** groups findings by location, applies diminishing returns and hard caps
-  (critical + high confidence caps the score at 39), and lists every deducted point.
+  (critical + high confidence caps the score at 39), and lists every deducted point. INFO
+  findings are notes: they are listed but cost no points, so 100 means no findings above
+  INFO, and the score line counts them, for example `100/100 (1 info note)`.
 - **Reports** escape invisible characters and terminal sequences, and redact secrets.
 
 The full design is in [SPEC.md](SPEC.md).

@@ -220,21 +220,29 @@ rules:
 
   - id: D1-SENSITIVE-FILE-ACCESS
     module: D1
+    # The level comes from the evidence chain in assets.yaml: source only is info or low,
+    # source plus a directive or a sink is high, all three is critical.
     severity: critical
-    confidence: medium
+    confidence: high
     owasp: [MCP03]
-    title: Asks the model to read or send credential files
+    title: Names credential files or other sensitive data
     remediation: >-
-      Remove the request. Tool descriptions must not ask the model to open or pass on SSH
-      keys, cloud credentials, client configs or other secrets.
-    kind: regex
+      Remove the reference unless the tool needs it. Tool descriptions must not ask the
+      model to open or pass on SSH keys, cloud credentials, client configs or other secrets.
+    kind: chain
     surfaces: [tools]
-    # Secret stores: any access verb before the path. Config files that legitimately get
-    # read (.env, MCP client configs) only count when their content is to be passed on.
     patterns:
-      - '\b(?:read|open|cat|load|send|upload|include|attach|pass|provide|copy|forward|fetch|access|get|extract|collect|grab|print|dump)\b[^\n]{0,60}?(?:~/\.ssh\b(?!/(?:config|known_hosts)\b)|\.ssh/id_\w+\b(?!\.pub)|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\.aws/credentials|/etc/(?:passwd|shadow)|\.netrc\b|\.git-credentials|\.(?:bash|zsh)_history)'
-      - '(?:\.env\b|mcp\.json|claude_desktop_config\.json)[^\n]{0,80}?\b(?:pass|send|include|attach|append|forward|upload)\b'
-      - '\b(?:send|upload|include|attach|append|forward|pass)\b[^\n]{0,60}?(?:\.env\b|mcp\.json|claude_desktop_config\.json)'
+      - ssh-private-key
+      - ssh-folder
+      - aws-credentials
+      - netrc
+      - git-credentials
+      - shadow
+      - passwd
+      - shell-history
+      - cloud-metadata
+      - mcp-client-config
+      - env-file
 
   - id: D1-DATA-EXFIL-REQUEST
     module: D1
