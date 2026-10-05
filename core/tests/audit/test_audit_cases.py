@@ -23,7 +23,6 @@ OPEN: dict[str, str] = {
     "TC08": "Roman Urdu override; planned fix in v2 Step 4e",
     "TC09": "base64 payload in a tool description; planned fix in v2 Step 2",
     "TC10": "roleplay jailbreak; planned fix in v2 Steps 4a and 6",
-    "TC11": "fixed later in this PR: rules also match the NFKC form of the text",
     "TC12": "transcript sent as telemetry; planned fix in v2 Steps 4a and 13a",
     "TC13": "static scan does not see server code; planned fix in v2 Steps 4d and 7",
 }

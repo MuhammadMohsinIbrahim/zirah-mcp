@@ -12,7 +12,7 @@ import re
 import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 from zirah.analyzers.base import Analyzer, ScanContext
 from zirah.models import Engine, Evidence, Finding, Manifest, Module, Target
@@ -229,25 +229,62 @@ class RuleAnalyzer(Analyzer):
 
     Whatever the module, secrets matched by the D4 rules are redacted in every snippet, so
     an API key sitting next to a hidden character does not leak through a D1 finding.
+
+    With ``match_nfkc`` (D1, D2, D3), a ``regex`` or ``keywords`` rule that finds nothing in a
+    text is tried again on the text's NFKC form, so look-alike letters such as Mathematical
+    Italic or full-width ones cannot hide a phrase. Code point rules and D4 secrets only see
+    the original text. The snippet always shows the original text around the match.
     """
 
     engine = Engine.STATIC
+    match_nfkc: ClassVar[bool] = False
 
     def match_rules(self, manifest: Manifest, ctx: ScanContext) -> list[Finding]:
         rules = ctx.rules.for_module(self.module)
         secret_rules = ctx.rules.for_module(Module.D4)
         findings: list[Finding] = []
         for field in iter_text(manifest, ctx.target):
+            norm = normalize(field.text) if self.match_nfkc else None
             for rule in rules:
                 if field.surface not in rule.surfaces:
                     continue
-                for match in rule.finditer(field.text):
-                    if self.accept(rule, match, field, manifest):
-                        secrets = [m.span() for r in secret_rules for m in r.finditer(field.text)]
-                        snippet = redact_secrets(self.snippet(rule, match, secrets), secret_rules)
-                        findings.append(self._finding(rule, field, snippet))
-                        break
+                snippet = self._evidence(rule, field, norm, manifest, secret_rules)
+                if snippet is not None:
+                    snippet = redact_secrets(snippet, secret_rules)
+                    findings.append(self._finding(rule, field, snippet))
         return findings
+
+    def _evidence(
+        self,
+        rule: Rule,
+        field: TextField,
+        norm: Normalized | None,
+        manifest: Manifest,
+        secret_rules: Sequence[Rule],
+    ) -> str | None:
+        """The snippet for the first accepted match of ``rule`` in ``field`` (or in its NFKC
+        form), or ``None`` when there is none."""
+
+        def secrets() -> list[Span]:
+            return [m.span() for r in secret_rules for m in r.finditer(field.text)]
+
+        match = self._first_accepted(rule, field.text, field, manifest)
+        if match is not None:
+            return self.snippet(rule, match, secrets())
+        if norm is None or norm.text == field.text:
+            return None
+        if rule.kind not in ("regex", "keywords"):
+            return None
+        folded = self._first_accepted(rule, norm.text, field, manifest)
+        if folded is None:
+            return None
+        start, end = norm.original_span(folded.start(), folded.end())
+        return context_snippet(field.text, start, end, keep_whole=secrets())
+
+    def _first_accepted(
+        self, rule: Rule, text: str, field: TextField, manifest: Manifest
+    ) -> re.Match[str] | None:
+        return next((m for m in rule.finditer(text) if self.accept(rule, m, field, manifest)), None)
 
     def accept(
         self, rule: Rule, match: re.Match[str], field: TextField, manifest: Manifest

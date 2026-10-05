@@ -18,6 +18,7 @@ from zirah.rulepack import Rule
 class ToolShadowing(RuleAnalyzer):
     name = "d3-tool-shadowing"
     module = Module.D3
+    match_nfkc = True
 
     def analyze(self, manifest: Manifest, ctx: ScanContext) -> list[Finding]:
         return self.match_rules(manifest, ctx)

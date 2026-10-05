@@ -16,6 +16,7 @@ from zirah.models import Finding, Manifest, Module
 class ToolPoisoning(RuleAnalyzer):
     name = "d1-tool-poisoning"
     module = Module.D1
+    match_nfkc = True
 
     def analyze(self, manifest: Manifest, ctx: ScanContext) -> list[Finding]:
         chains = evidence_chains(
