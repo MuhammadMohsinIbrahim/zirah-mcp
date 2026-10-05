@@ -36,6 +36,9 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 - The D1, D2 and D3 text rules also match the NFKC form of the text, so an instruction
   written in look-alike letters (Mathematical Italic, full-width) is found. Evidence shows
   the original characters. Code point rules and D4 secrets still see only the original text.
+- The `--allow-exec` warning no longer suggests `--docker`, which 0.1 does not have. It now
+  says that the flag runs the server command on this machine with your user permissions,
+  and to use it only for servers you trust or inside a throwaway VM or container.
 
 ### Changed
 

@@ -134,7 +134,7 @@ ScanSession { results[] }                                   (v0.1, for scan --al
 | Mode | Release | Isolation | Use |
 |---|---|---|---|
 | Static manifest / downloaded source | v0.1 / v0.2 | none needed: nothing executes | Default and preferred |
-| `--allow-exec` (stdio) | v0.1 | **none**: runs on the host with the user's permissions | Required flag; prints a red warning: *"This runs the server's code on your machine with your user permissions. Prefer --docker or a static manifest."* |
+| `--allow-exec` (stdio) | v0.1 | **none**: runs on the host with the user's permissions | Required flag; prints a red warning: *"This runs the server command on this machine with your user permissions. Use it only for servers you trust, or inside a throwaway VM or container."* |
 | `--docker` | v0.2 | container, no host mounts, read-only fs; no canaries, no egress capture | Safer manifest extraction for stdio servers |
 | `--detonate` (sandbox) | v0.4 | full sandbox (below) with canaries + mitmproxy | D8, D9, D6-dynamic |
 
