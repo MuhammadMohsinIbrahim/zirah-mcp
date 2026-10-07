@@ -69,13 +69,14 @@ assets:
       - '169\.254\.169\.254'
       - 'metadata\.google\.internal'
       - 'fd00:ec2::254'
-  # The whole environment of the process. One named variable (process.env.NAME,
-  # import.meta.env.NAME, os.environ["NAME"], os.environ.get("NAME"), os.getenv("NAME"))
-  # is ordinary configuration and is not a source.
+  # The whole environment of the process. Many servers name environment variables in their
+  # setup text, so named alone this is only a note, like a .env file. One named variable
+  # (process.env.NAME, import.meta.env.NAME, os.environ["NAME"], os.environ.get("NAME"),
+  # os.getenv("NAME")) is ordinary configuration and is not a source at all.
   - id: process-environment
     label: process environment
     class: env-secrets
-    level: low
+    level: info
     patterns:
       - '\bprocess\.env\b(?!\s*(?:\??\.\s*[a-z_$]|\[))'
       - '\bimport\.meta\.env\b(?!\s*(?:\??\.\s*[a-z_$]|\[))'

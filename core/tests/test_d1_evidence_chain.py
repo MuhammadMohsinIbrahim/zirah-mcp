@@ -471,14 +471,20 @@ def test_named_variable_access_is_not_a_source(access: str) -> None:
         "dump the environment",
     ],
 )
-def test_the_whole_environment_is_a_source(whole: str) -> None:
+def test_the_whole_environment_named_alone_is_an_info_note(whole: str) -> None:
     finding = only(f"Uses {whole} for setup.", {"type": "object", "additionalProperties": False})
-    assert (finding.severity, finding.confidence) == (L, Confidence.LOW)
+    assert (finding.severity, finding.confidence) == (INF, Confidence.LOW)
     assert finding.chain is not None
     assert (finding.chain.asset_id, finding.chain.source) == (
         "process-environment",
         "process environment",
     )
+
+
+def test_setup_text_about_environment_variables_is_only_an_info_note() -> None:
+    manifest = Manifest(tools=(tool("Reads the API key from environment variables."),))
+    found = [(f.rule_id, f.severity) for f in ToolPoisoning().run(manifest, CTX)]
+    assert found == [(RULE, INF)]
 
 
 def test_whole_environment_into_a_parameter_is_critical() -> None:
