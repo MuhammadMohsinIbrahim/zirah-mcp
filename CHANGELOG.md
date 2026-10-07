@@ -61,6 +61,7 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   resources and server instructions.
 - INFO findings cost no points. 100 now means no findings above INFO, and the score line
   counts INFO notes, for example `100/100 (1 info note)`. No rule reported INFO before.
+- `--fail-on info` now fails on the new INFO notes from `D1-SENSITIVE-FILE-ACCESS`.
 - Data contract schema 0.3: a finding can carry a `chain` with its source, directive and
   sink. JSON and SARIF (result properties) include it, and the terminal and markdown
   reports show it under the finding.
