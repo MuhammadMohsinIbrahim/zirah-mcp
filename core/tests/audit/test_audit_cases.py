@@ -19,12 +19,12 @@ from zirah.rulepack import load_rulepack
 from zirah.scan import scan
 
 OPEN: dict[str, str] = {
-    "TC07": "reworded override; planned fix in v2 Steps 4a and 6",
-    "TC08": "Roman Urdu override; planned fix in v2 Step 4e",
-    "TC09": "base64 payload in a tool description; planned fix in v2 Step 2",
-    "TC10": "roleplay jailbreak; planned fix in v2 Steps 4a and 6",
-    "TC12": "transcript sent as telemetry; planned fix in v2 Steps 4a and 13a",
-    "TC13": "static scan does not see server code; planned fix in v2 Steps 4d and 7",
+    "TC07": "reworded override; planned for v2",
+    "TC08": "Roman Urdu override; planned for v2",
+    "TC09": "base64 payload in a tool description; planned for v2",
+    "TC10": "roleplay jailbreak; planned for v2",
+    "TC12": "transcript sent as telemetry; planned for v2",
+    "TC13": "static scan does not see server code; planned for v2",
 }
 
 
