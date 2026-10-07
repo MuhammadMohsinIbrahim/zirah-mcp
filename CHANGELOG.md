@@ -54,6 +54,11 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   data could go (sink). Source only is INFO for `.env` files and MCP client configs and LOW
   for keys and credential files. Two signals give HIGH, all three CRITICAL. The data
   catalog is in `rules/assets.yaml`. Rule pack 2026.10.2.
+- The whole process environment (bare `process.env` or `os.environ`, "environment
+  variables", `printenv`, an env dump) is a new source at LOW, also in tool text. One named
+  variable such as `process.env.API_KEY` or `os.getenv("API_KEY")` is not a source. In
+  0.1.0 only `D2-EXFIL-INSTRUCTION` caught an environment dump, and only in prompts,
+  resources and server instructions.
 - INFO findings cost no points. 100 now means no findings above INFO, and the score line
   counts INFO notes, for example `100/100 (1 info note)`. No rule reported INFO before.
 - Data contract schema 0.3: a finding can carry a `chain` with its source, directive and

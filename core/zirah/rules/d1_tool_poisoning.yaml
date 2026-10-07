@@ -241,6 +241,7 @@ rules:
       - passwd
       - shell-history
       - cloud-metadata
+      - process-environment
       - mcp-client-config
       - env-file
 

@@ -40,6 +40,7 @@ NonEmptyStr = Annotated[str, StringConstraints(min_length=1)]
 _CODEPOINT = re.compile(r"^U\+([0-9A-F]{4,6})$")
 _CATEGORY = re.compile(r"[a-z][a-z0-9_]*")
 _ASSET_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+AssetId = Annotated[str, StringConstraints(pattern=rf"^{_ASSET_ID.pattern}$")]
 
 
 class RulePackError(Exception):
@@ -215,14 +216,16 @@ def _words(words: Sequence[str]) -> str:
 class Asset(BaseModel):
     """Sensitive data a tool's text can name: a credential file, a key, a metadata endpoint.
 
+    ``asset_class`` (``class`` in YAML) groups assets, e.g. ``credential`` or ``env-secrets``.
     ``level`` is the severity when the text only names the asset, with no directive and no
     sink. ``{home}`` in a pattern stands for the catalog's ``home`` pattern.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    id: Annotated[str, StringConstraints(pattern=_ASSET_ID.pattern)]
+    id: AssetId
     label: NonEmptyStr
+    asset_class: AssetId = Field(alias="class")
     level: Literal[Severity.INFO, Severity.LOW]
     patterns: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
 

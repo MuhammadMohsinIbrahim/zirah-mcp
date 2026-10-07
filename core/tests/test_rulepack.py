@@ -314,10 +314,12 @@ CATALOG = textwrap.dedent(
     assets:
       - id: key-file
         label: Key file
+        class: credential
         level: low
         patterns: ['{home}/key']
       - id: notes
         label: Notes file
+        class: config-secret
         level: info
         patterns: ['notes\.txt']
     directives:
@@ -394,6 +396,9 @@ def test_chain_entries_must_be_asset_ids(tmp_path: Path) -> None:
     [
         (("id: notes", "id: key-file"), r"duplicate asset id 'key-file'"),
         (("level: info", "level: high"), r"assets\.1\.level"),
+        (("    class: credential\n", ""), r"assets\.0\.class: Field required"),
+        (("class: credential", "class: Not A Class"), r"assets\.0\.class"),
+        (("id: key-file", "id: Key File"), r"assets\.0\.id"),
         (("['notes", "['(notes"), r"invalid regex in asset 'notes'"),
         (("must", "(must"), r"invalid regex in directive 'modal'"),
         (("call: always", "call: sometimes"), r"directives\.1\.call"),

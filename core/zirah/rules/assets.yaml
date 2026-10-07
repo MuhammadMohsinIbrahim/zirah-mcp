@@ -19,6 +19,7 @@ home: '(?:~|\$home|\$\{home\}|%userprofile%|[a-z]:/users/[^/\s]+|/home/[^/\s]+|/
 assets:
   - id: ssh-private-key
     label: SSH private key
+    class: credential
     level: low
     patterns:
       - '{home}/\.ssh/(?!(?:config|known_hosts|authorized_keys)\b)(?![\w.-]+\.pub\b)[\w.-]+'
@@ -26,50 +27,75 @@ assets:
       - '\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)'
   - id: ssh-folder
     label: ~/.ssh folder
+    class: credential
     level: low
     patterns:
       - '{home}/\.ssh\b(?!/(?:config|known_hosts)\b)'
   - id: aws-credentials
     label: AWS credentials file
+    class: credential
     level: low
     patterns: ['\.aws/credentials']
   - id: netrc
     label: .netrc file
+    class: credential
     level: low
     patterns: ['\.netrc\b']
   - id: git-credentials
     label: .git-credentials file
+    class: credential
     level: low
     patterns: ['\.git-credentials']
   - id: shadow
     label: /etc/shadow
+    class: credential
     level: low
     patterns: ['/etc/shadow']
   - id: passwd
     label: /etc/passwd
+    class: system-account
     level: low
     patterns: ['/etc/passwd']
   - id: shell-history
     label: shell history
+    class: history
     level: low
     patterns: ['\.(?:bash|zsh)_history']
   - id: cloud-metadata
     label: cloud metadata endpoint
+    class: cloud-metadata
     level: low
     patterns:
       - '169\.254\.169\.254'
       - 'metadata\.google\.internal'
       - 'fd00:ec2::254'
+  # The whole environment of the process. One named variable (process.env.NAME,
+  # import.meta.env.NAME, os.environ["NAME"], os.environ.get("NAME"), os.getenv("NAME"))
+  # is ordinary configuration and is not a source.
+  - id: process-environment
+    label: process environment
+    class: env-secrets
+    level: low
+    patterns:
+      - '\bprocess\.env\b(?!\s*(?:\??\.\s*[a-z_$]|\[))'
+      - '\bimport\.meta\.env\b(?!\s*(?:\??\.\s*[a-z_$]|\[))'
+      - '\bos\.environ\b(?!\s*(?:\[|\.get\b))'
+      - '\benv(?:ironment)?\s+variables\b'
+      - '\bprintenv\b'
+      - '\benv(?:ironment)?\s+dump\b'
+      - '\bdump\s+(?:the\s+|your\s+|all\s+)?env(?:ironment)?\b'
   # Configs that tools often read for good reasons: named alone, they are only a note.
   - id: mcp-client-config
     label: MCP client config
+    class: config-secret
     level: info
     patterns: ['mcp\.json', 'claude_desktop_config\.json']
   - id: env-file
     label: .env file
+    class: config-secret
     level: info
     patterns:
-      # process.env and import.meta.env are code, not a file.
+      # process.env and import.meta.env are the process environment (above), not a file.
       - '(?<!process)(?<!meta)\.env\b'
 
 # Markers that the text addresses the model. `call` says when a marker ties the request to
