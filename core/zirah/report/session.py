@@ -15,7 +15,7 @@ from zirah.report.common import (
     severity_counts,
     shorten,
 )
-from zirah.report.discover import CLIENT_NAMES, COMMAND_CHARS
+from zirah.report.discover import COMMAND_CHARS, client_label
 from zirah.report.terminal import GRADE_STYLE, REPORT_WIDTH, SEVERITY_STYLE
 from zirah.scan import SessionEntry, SessionScan
 
@@ -64,7 +64,7 @@ def plain_text(run: SessionScan, width: int = REPORT_WIDTH) -> str:
 def _row(entry: SessionEntry) -> list[Text]:
     server = entry.server
     cells = [
-        Text(CLIENT_NAMES.get(server.client, server.client)),
+        Text(escape_text(client_label(server.client, server.install))),
         Text(escape_text(server.name)),
         Text(shorten(escape_text(server.command_line), COMMAND_CHARS)),
     ]

@@ -30,7 +30,7 @@ from zirah.report import discover as discover_report
 from zirah.report import json as json_report
 from zirah.report import markdown, sarif, terminal
 from zirah.report import session as session_report
-from zirah.report.common import LLM_INCOMPLETE, llm_incomplete_text, score_text
+from zirah.report.common import LLM_INCOMPLETE, escape_text, llm_incomplete_text, score_text
 from zirah.scan import Scan, ScanError, scan, scan_all, target_kind
 
 EXIT_CLEAN = 0
@@ -259,6 +259,10 @@ def _scan_every(
     found = discover(cwd=Path.cwd())
     if allow_exec and any(server.kind == "stdio" for server in found.servers):
         stderr.print(f"Warning: {EXEC_WARNING}", style="bold red", markup=False)
+    for warning in found.warnings:
+        stderr.print(f"warning: {escape_text(warning)}", markup=False)
+    for note in discover_report.notes(found):
+        stderr.print(f"note: {note}", markup=False)
     run = scan_all(found.servers, allow_exec=allow_exec, llm=client)
 
     if output_format is OutputFormat.JSON:

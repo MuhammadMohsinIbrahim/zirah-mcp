@@ -16,10 +16,10 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -36,6 +36,13 @@ MAX_CONFIG_BYTES: Final = 5 * 1024 * 1024
 """Larger config files are skipped with a warning."""
 APPROVED_ENV: Final = "ZIRAH_APPROVED"
 """Overrides the approved-list path."""
+CLAUDE_DATA_ENV: Final = "CLAUDE_USER_DATA_DIR"
+"""Moves the whole Claude Desktop data folder (read by the app itself)."""
+CLAUDE_CONFIG: Final = "claude_desktop_config.json"
+CLAUDE_PACKAGES: Final = ("claude", "anthropicpbc.claude", "anthropic.claudedesktop")
+"""Windows package names of Claude Desktop, without the publisher id after the ``_``."""
+STANDARD: Final = "standard"
+"""``install`` of a Claude Desktop config outside any Windows package folder."""
 
 
 def default_approved_path(home: Path) -> Path:
@@ -63,6 +70,8 @@ class DiscoveredServer(BaseModel):
     scope: str
     """``user``, or ``project:<path>`` for per-project configs."""
     config_path: str
+    install: str | None = None
+    """Claude Desktop only: ``standard``, or the name of the Windows package it belongs to."""
     name: str
     kind: Literal["stdio", "http"]
     command: str | None = None
@@ -101,11 +110,28 @@ class DiscoveredServer(BaseModel):
         return " ".join(f'"{p}"' if not p or " " in p else p for p in parts)
 
 
+class ConfigFile(BaseModel):
+    """One config file that exists, and what came out of it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    client: Client
+    path: str
+    install: str | None = None
+    status: Literal["servers", "no-servers", "unreadable"]
+
+
 class Discovery(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     servers: tuple[DiscoveredServer, ...] = ()
     configs_read: tuple[str, ...] = ()
+    files: tuple[ConfigFile, ...] = ()
+    """Every config file found, also empty ones and ones that could not be read."""
+    paths_checked: tuple[str, ...] = ()
+    not_found: tuple[Client, ...] = ()
+    """Clients with no config file in any place that was checked. This does not prove that the
+    client is not installed."""
     warnings: tuple[str, ...] = ()
     approved_list: str | None = None
     """Path of the approved list used, if one was found."""
@@ -124,27 +150,98 @@ class ConfigLocation:
     path: Path
     scope: str
     layout: Literal["mcpServers", "servers", "vscode-settings", "claude-code-user"]
+    install: str | None = None
+
+
+def _subfolders(folder: Path, warnings: list[str]) -> list[Path]:
+    """The folders in ``folder``, sorted; none if it does not exist."""
+    try:
+        with os.scandir(folder) as entries:
+            return sorted(Path(entry.path) for entry in entries if entry.is_dir())
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as exc:
+        warnings.append(f"{folder}: cannot list ({type(exc).__name__})")
+        return []
+
+
+def _is_claude_package(folder: Path) -> bool:
+    """Whether a Windows package folder (``Name_publisherid``) belongs to Claude Desktop. The
+    publisher id differs between builds, so only the name counts."""
+    name, separator, _ = folder.name.partition("_")
+    return bool(separator) and name.lower() in CLAUDE_PACKAGES
+
+
+def _claude_desktop_windows(
+    roaming: Path, local: Path, warnings: list[str]
+) -> list[tuple[Path, str]]:
+    """``(data folder, install)`` for every place Claude Desktop has used on Windows.
+
+    The packaged (MSIX) app keeps its data in ``Claude-Data/<package>``. Older packaged versions
+    wrote to ``%APPDATA%/Claude``, which Windows redirects into the package's own folder. Which
+    one the app uses depends on its version and install history, so none is skipped.
+
+    Reading ``%APPDATA%`` and ``%LOCALAPPDATA%`` directly is right because Zirah is not an MSIX
+    package. If it ever becomes one, Windows will redirect Zirah's own view of these folders,
+    and this lookup must avoid that.
+    """
+    packages = local / "Packages"
+    found = [p for p in _subfolders(packages, warnings) if _is_claude_package(p)]
+    # With no package, still name the place that was checked.
+    caches = [(p / "LocalCache", p.name) for p in found or [packages / "Claude_*"]]
+    return [
+        *((folder, folder.name) for folder in _subfolders(local / "Claude-Data", warnings)),
+        (local / "Claude-Data", STANDARD),
+        *((cache / "Roaming" / "Claude", name) for cache, name in caches),
+        (roaming / "Claude", STANDARD),
+        (local / "Claude-3p", STANDARD),
+        (roaming / "Claude-3p", STANDARD),
+        *(
+            (cache / part / "Claude-3p", name)
+            for cache, name in caches
+            for part in ("Local", "Roaming")
+        ),
+    ]
 
 
 def config_locations(
-    home: Path, platform: Platform, cwd: Path | None = None, appdata: Path | None = None
+    home: Path,
+    platform: Platform,
+    cwd: Path | None = None,
+    appdata: Path | None = None,
+    localappdata: Path | None = None,
+    *,
+    claude_data: Path | None = None,
+    warnings: list[str] | None = None,
 ) -> list[ConfigLocation]:
-    """Every config file the five clients may use on ``platform``, user level first."""
+    """Every config file the five clients may use on ``platform``, user level first.
+
+    Only folder names are listed here, to find Claude Desktop's package folders. Folders that
+    cannot be listed are added to ``warnings``.
+    """
+    warnings = [] if warnings is None else warnings
     if platform == "windows":
         roaming = appdata or home / "AppData" / "Roaming"
-        claude_desktop = roaming / "Claude" / "claude_desktop_config.json"
+        local = localappdata or home / "AppData" / "Local"
+        claude_desktop = _claude_desktop_windows(roaming, local, warnings)
         vscode_user = roaming / "Code" / "User"
     elif platform == "macos":
         support = home / "Library" / "Application Support"
-        claude_desktop = support / "Claude" / "claude_desktop_config.json"
+        claude_desktop = [(support / name, STANDARD) for name in ("Claude", "Claude-3p")]
         vscode_user = support / "Code" / "User"
     else:
         config = home / ".config"
-        claude_desktop = config / "Claude" / "claude_desktop_config.json"
+        claude_desktop = [(config / name, STANDARD) for name in ("Claude", "Claude-3p")]
         vscode_user = config / "Code" / "User"
 
+    if claude_data is not None:
+        claude_desktop.insert(0, (claude_data, STANDARD))
+
     locations = [
-        ConfigLocation("claude-desktop", claude_desktop, "user", "mcpServers"),
+        *(
+            ConfigLocation("claude-desktop", folder / CLAUDE_CONFIG, "user", "mcpServers", install)
+            for folder, install in claude_desktop
+        ),
         ConfigLocation("claude-code", home / ".claude.json", "user", "claude-code-user"),
         ConfigLocation("cursor", home / ".cursor" / "mcp.json", "user", "mcpServers"),
         ConfigLocation("vscode", vscode_user / "mcp.json", "user", "servers"),
@@ -172,6 +269,7 @@ def discover(
     cwd: Path | None = None,
     platform: Platform | None = None,
     appdata: Path | None = None,
+    localappdata: Path | None = None,
     approved_path: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> Discovery:
@@ -181,20 +279,46 @@ def discover(
     platform = platform or current_platform()
     if appdata is None and platform == "windows" and env.get("APPDATA"):
         appdata = Path(env["APPDATA"])
+    if localappdata is None and platform == "windows" and env.get("LOCALAPPDATA"):
+        localappdata = Path(env["LOCALAPPDATA"])
+    claude_data = Path(env[CLAUDE_DATA_ENV]) if env.get(CLAUDE_DATA_ENV) else None
     secret_rules = load_rulepack().for_module(Module.D4)
 
     servers: list[DiscoveredServer] = []
-    read: list[str] = []
+    files: list[ConfigFile] = []
     warnings: list[str] = []
-    for location in config_locations(home, platform, cwd, appdata):
-        data = _read_config(location.path, warnings)
-        if data is None:
+    present: set[Client] = set()
+    seen: set[tuple[Client, Path]] = set()
+    locations = config_locations(
+        home, platform, cwd, appdata, localappdata, claude_data=claude_data, warnings=warnings
+    )
+    for location in locations:
+        if not _exists(location.path):
             continue
-        read.append(str(location.path))
-        for scope, name, raw in _entries(location, data):
-            server = _server(location, scope, name, raw, secret_rules, warnings)
-            if server is not None:
-                servers.append(server)
+        present.add(location.client)
+        # Windows shows one file under two paths to a program started from a packaged app.
+        same = (location.client, location.path.resolve())
+        if same in seen:
+            continue
+        seen.add(same)
+        data = _read_config(location.path, warnings)
+        from_file = [
+            server
+            for scope, name, raw in _entries(location, data)
+            if (server := _server(location, scope, name, raw, secret_rules, warnings)) is not None
+        ]
+        servers += from_file
+        files.append(
+            ConfigFile(
+                client=location.client,
+                path=str(location.path),
+                install=location.install,
+                status="unreadable"
+                if data is _UNREADABLE
+                else ("servers" if from_file else "no-servers"),
+            )
+        )
+    warnings += _different_claude_configs(files, servers)
 
     approved_file = approved_path or Path(env.get(APPROVED_ENV) or default_approved_path(home))
     approved = _read_approved(approved_file, warnings)
@@ -205,29 +329,74 @@ def discover(
         ]
     return Discovery(
         servers=tuple(servers),
-        configs_read=tuple(read),
+        configs_read=tuple(f.path for f in files if f.status != "unreadable"),
+        files=tuple(files),
+        paths_checked=tuple(str(location.path) for location in locations),
+        not_found=tuple(c for c in get_args(Client) if c not in present),
         warnings=tuple(warnings),
         approved_list=str(approved_file) if approved is not None else None,
     )
 
 
-def _read_config(path: Path, warnings: list[str]) -> Any:
+def _exists(path: Path) -> bool:
+    """Whether there is a file to read. One that cannot be checked counts, so that reading it
+    gives a warning."""
     try:
-        if not path.is_file():
-            return None
+        return path.is_file()
+    except OSError:
+        return True
+
+
+def _different_claude_configs(
+    files: Iterable[ConfigFile], servers: Iterable[DiscoveredServer]
+) -> list[str]:
+    """A warning if the Claude Desktop config files do not all list the same servers."""
+    listed: dict[str, dict[str, Any]] = {
+        f.path: {} for f in files if f.client == "claude-desktop" and f.status != "unreadable"
+    }
+    for s in servers:
+        if s.client == "claude-desktop":
+            listed[s.config_path][s.name] = (s.command, s.raw_args, s.raw_url, s.env)
+    every = dict.fromkeys(name for found in listed.values() for name in found)
+    different = [
+        name
+        for name in every
+        if any(
+            found.get(name) != next(iter(listed.values())).get(name) for found in listed.values()
+        )
+    ]
+    if not different:
+        return []
+    per_file = "; ".join(f"{path}: {', '.join(found) or 'none'}" for path, found in listed.items())
+    return [
+        "Claude Desktop config files list different servers, and the app may use any one of them, "
+        f"depending on its version and install. {per_file}. Not the same in every file: "
+        f"{', '.join(different)}"
+    ]
+
+
+_UNREADABLE: Final = object()
+"""Result of reading a config file that is there but cannot be used."""
+
+
+def _read_config(path: Path, warnings: list[str]) -> Any:
+    """The parsed file, or ``_UNREADABLE`` after a warning. An empty file has no servers."""
+    try:
         size = path.stat().st_size
         if size > MAX_CONFIG_BYTES:
             warnings.append(f"{path}: skipped, {size} bytes is over {MAX_CONFIG_BYTES}")
-            return None
+            return _UNREADABLE
         text = path.read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         warnings.append(f"{path}: cannot read ({type(exc).__name__})")
-        return None
+        return _UNREADABLE
+    if not text.strip():
+        return {}
     try:
         return json.loads(strip_jsonc(text))
     except ValueError as exc:
         warnings.append(f"{path}: not valid JSON ({exc})")
-        return None
+        return _UNREADABLE
 
 
 def _entries(location: ConfigLocation, data: Any) -> Iterator[tuple[str, str, Any]]:
@@ -278,6 +447,7 @@ def _server(
         "client": location.client,
         "scope": scope,
         "config_path": str(location.path),
+        "install": location.install,
         "name": name,
         "env_keys": tuple(sorted(str(k) for k in env)),
         "header_keys": tuple(sorted(str(k) for k in headers)),

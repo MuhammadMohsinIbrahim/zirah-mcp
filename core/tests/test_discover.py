@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import socket
@@ -23,6 +24,8 @@ from zirah.discover import Discovery, Platform, config_locations, discover, stri
 from zirah.egress import remote_label
 from zirah.models import TargetKind
 from zirah.report import discover as report
+from zirah.report import session as session_report
+from zirah.scan import scan_all
 
 FIXTURES = Path(__file__).parent / "fixtures" / "discover"
 SECRETS = [
@@ -60,6 +63,10 @@ def build_home(tmp_path: Path, platform: Platform) -> tuple[Path, Path, Path]:
             key = "vscode-settings" if path.name == "settings.json" else "vscode-mcp"
         if key is None:
             continue
+        if loc.client == "claude-desktop" and (
+            path.parent.name != "Claude" or "Packages" in path.parts
+        ):
+            continue  # the other Claude Desktop folders have their own tests below
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(FIXTURES / sources[key], path)
     return home, project, appdata
@@ -313,3 +320,242 @@ def test_unreadable_config_is_a_warning(tmp_path: Path) -> None:
     result = discover(home=home, platform="linux", env={})
     assert result.servers == ()
     assert any("cannot read (UnicodeDecodeError)" in w for w in result.warnings)
+
+
+# --- Claude Desktop folders, and what was not found --------------------------------------------
+
+FAMILY = "Claude_pzs8sxrjxfjjc"
+
+
+def put_config(folder: Path, *names: str) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    servers = {name: {"command": f"{name}-server"} for name in names}
+    (folder / "claude_desktop_config.json").write_text(
+        json.dumps({"mcpServers": servers}), encoding="utf-8"
+    )
+
+
+def names(discovery: Discovery) -> list[str]:
+    return [s.name for s in discovery.servers if s.client == "claude-desktop"]
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        f"Local/Claude-Data/{FAMILY.lower()}",
+        "Local/Claude-Data/anthropicpbc.claude_fnn82j28hfe8t",
+        "Local/Claude-Data",
+        f"Local/Packages/{FAMILY}/LocalCache/Roaming/Claude",
+        "Local/Packages/AnthropicPBC.Claude_fnn82j28hfe8t/LocalCache/Roaming/Claude",
+        "Roaming/Claude",
+        "Local/Claude-3p",
+        "Roaming/Claude-3p",
+        "Local/Packages/Anthropic.ClaudeDesktop_h6f0761/LocalCache/Roaming/Claude",
+        f"Local/Packages/{FAMILY}/LocalCache/Local/Claude-3p",
+        f"Local/Packages/{FAMILY}/LocalCache/Roaming/Claude-3p",
+    ],
+)
+@pytest.mark.parametrize("from_env", [True, False])
+def test_windows_claude_desktop_folders(tmp_path: Path, folder: str, from_env: bool) -> None:
+    data = tmp_path / "AppData"
+    put_config(data / folder, "notes")
+    env = {"APPDATA": str(data / "Roaming"), "LOCALAPPDATA": str(data / "Local")}
+    result = discover(home=tmp_path, platform="windows", env=env if from_env else {})
+    assert names(result) == ["notes"]
+    assert result.warnings == ()
+    (server,) = result.servers
+    package = next((p for p in Path(folder).parts if "_" in p), "standard")
+    assert server.install == package
+    assert server.config_path == str(data / folder / "claude_desktop_config.json")
+    text = shown(result)
+    assert f"Claude Desktop ({'Windows package ' if '_' in package else ''}{package}" in text
+    assert squashed(server.config_path) in squashed(text)
+    assert result.not_found == ("claude-code", "cursor", "vscode", "windsurf")
+
+
+@pytest.mark.parametrize(
+    "package", ["ClaudeTools_abc", "Other.Claude_abc", "NotClaude_abc", "Claude"]
+)
+def test_other_windows_packages_are_not_read(tmp_path: Path, package: str) -> None:
+    put_config(tmp_path / f"AppData/Local/Packages/{package}/LocalCache/Roaming/Claude", "x")
+    assert discover(home=tmp_path, platform="windows", env={}).servers == ()
+
+
+@pytest.mark.parametrize(
+    ("platform", "folder"),
+    [("macos", "Library/Application Support/Claude-3p"), ("linux", ".config/Claude-3p")],
+)
+def test_claude_3p_folder_elsewhere(tmp_path: Path, platform: Platform, folder: str) -> None:
+    put_config(tmp_path / folder, "notes")
+    assert names(discover(home=tmp_path, platform=platform, env={})) == ["notes"]
+
+
+@pytest.mark.parametrize("platform", ["windows", "macos", "linux"])
+def test_claude_data_folder_from_the_environment(tmp_path: Path, platform: Platform) -> None:
+    put_config(tmp_path / "moved", "notes")
+    env = {"CLAUDE_USER_DATA_DIR": str(tmp_path / "moved")}
+    assert names(discover(home=tmp_path / "home", platform=platform, env=env)) == ["notes"]
+
+
+def shown(discovery: Discovery) -> str:
+    console = Console(width=100, record=True)
+    report.print_report(discovery, console)
+    return flat(console.export_text())
+
+
+def two_files(tmp_path: Path) -> tuple[Path, Path]:
+    package = tmp_path / f"AppData/Local/Packages/{FAMILY}/LocalCache/Roaming/Claude"
+    return package, tmp_path / "AppData/Roaming/Claude"
+
+
+def test_two_claude_configs_with_the_same_servers(tmp_path: Path) -> None:
+    package, standard = two_files(tmp_path)
+    put_config(package, "notes")
+    put_config(standard, "notes")
+    result = discover(home=tmp_path, platform="windows", env={})
+    assert [(s.name, s.install) for s in result.servers] == [
+        ("notes", FAMILY),
+        ("notes", "standard"),
+    ]
+    assert result.warnings == ()
+
+
+def test_two_claude_configs_with_different_servers(tmp_path: Path) -> None:
+    package, standard = two_files(tmp_path)
+    put_config(package, "shared", "current")
+    put_config(standard, "shared", "leftover")
+    result = discover(home=tmp_path, platform="windows", env={})
+    assert names(result) == ["shared", "current", "shared", "leftover"]
+    (warning,) = result.warnings
+    assert "may use any one of them, depending on its version and install" in warning
+    assert f"{package / 'claude_desktop_config.json'}: shared, current" in warning
+    assert f"{standard / 'claude_desktop_config.json'}: shared, leftover" in warning
+    assert warning.endswith("Not the same in every file: current, leftover")
+
+    run = session_report.plain_text(scan_all(result.servers), width=200)
+    assert f"Windows package {FAMILY}" in run
+    assert "standard install" in run
+
+
+def test_same_name_with_other_settings_is_a_difference(tmp_path: Path) -> None:
+    package, standard = two_files(tmp_path)
+    put_config(package, "notes")
+    put_config(standard)
+    config = {"mcpServers": {"notes": {"command": "notes-server", "env": {"KEY": SECRETS[1]}}}}
+    (standard / "claude_desktop_config.json").write_text(json.dumps(config), encoding="utf-8")
+    (warning,) = discover(home=tmp_path, platform="windows", env={}).warnings
+    assert warning.endswith("Not the same in every file: notes")
+    assert SECRETS[1] not in warning
+
+
+@pytest.mark.parametrize("content", ["", " \n", "null", '{"preferences": {"theme": "dark"}}'])
+def test_file_without_servers_is_reported_as_found(tmp_path: Path, content: str) -> None:
+    package, standard = two_files(tmp_path)
+    put_config(package)
+    (package / "claude_desktop_config.json").write_text(content, encoding="utf-8")
+    result = discover(home=tmp_path, platform="windows", env={})
+    assert [(f.install, f.status) for f in result.files] == [(FAMILY, "no-servers")]
+    assert result.warnings == ()
+    assert "claude-desktop" not in result.not_found
+    text = shown(result)
+    assert f"File found, no servers: Claude Desktop (Windows package {FAMILY})" in text
+
+    # The case from the reports: servers added to the file that the app does not read.
+    put_config(standard, "notes")
+    (warning,) = discover(home=tmp_path, platform="windows", env={}).warnings
+    assert "claude_desktop_config.json: none; " in warning
+
+
+def test_two_claude_packages_are_both_read(tmp_path: Path) -> None:
+    for package, name in ((FAMILY, "one"), ("Anthropic.ClaudeDesktop_h6f0761", "two")):
+        put_config(tmp_path / f"AppData/Local/Packages/{package}/LocalCache/Roaming/Claude", name)
+    result = discover(home=tmp_path, platform="windows", env={})
+    assert sorted(names(result)) == ["one", "two"]
+    assert "Not the same in every file" in result.warnings[0]
+
+
+@pytest.mark.parametrize("platform", ["windows", "macos", "linux"])
+def test_nothing_found_lists_every_path_and_creates_nothing(
+    tmp_path: Path, platform: Platform
+) -> None:
+    result = discover(home=tmp_path, platform=platform, env={})
+    assert list(tmp_path.iterdir()) == []
+    assert result.files == ()
+    text = squashed(shown(result))
+    locations = config_locations(tmp_path, platform)
+    assert result.paths_checked == tuple(str(loc.path) for loc in locations)
+    assert all(squashed(path) in text for path in result.paths_checked)
+    assert any("Claude_*" in path for path in result.paths_checked) == (platform == "windows")
+    assert squashed("(.dxt, .mcpb) are not in the config file and are not checked yet") in text
+
+
+def test_config_files_are_not_changed(tmp_path: Path) -> None:
+    package, _ = two_files(tmp_path)
+    put_config(package, "notes")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    discover(home=tmp_path, platform="windows", env={})
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    assert not (tmp_path / "AppData/Roaming").exists()
+
+
+def test_one_file_under_two_paths_is_read_once(tmp_path: Path) -> None:
+    put_config(tmp_path / "AppData/Roaming/Claude", "notes")
+    env = {"CLAUDE_USER_DATA_DIR": str(tmp_path / "AppData/Local/../Roaming/Claude")}
+    (tmp_path / "AppData/Local").mkdir()
+    result = discover(home=tmp_path, platform="windows", env=env)
+    assert names(result) == ["notes"]
+    assert len(result.configs_read) == 1
+
+
+def test_folder_that_cannot_be_listed_is_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put_config(tmp_path / "AppData/Roaming/Claude", "notes")
+
+    def denied(folder: Any) -> Any:
+        raise PermissionError(folder)
+
+    monkeypatch.setattr(os, "scandir", denied)
+    result = discover(home=tmp_path, platform="windows", env={})
+    assert names(result) == ["notes"]  # the other places are still read
+    assert [w.rpartition(": ")[2] for w in result.warnings] == ["cannot list (PermissionError)"] * 2
+
+
+def test_config_that_cannot_be_checked_is_a_warning_not_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.is_file
+
+    def denied(self: Path) -> bool:
+        if self.parent.name == ".cursor":
+            raise PermissionError(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "is_file", denied)
+    result = discover(home=tmp_path, platform="linux", env={})
+    assert "cursor" not in result.not_found
+    assert len(result.warnings) == 1
+    assert "cannot read" in result.warnings[0]
+
+
+@pytest.mark.parametrize("args", [["discover"], ["scan", "--all"]])
+def test_cli_says_what_was_not_found_or_not_read(
+    args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "mcp.json").write_text("{broken", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "."))
+    (tmp_path / "project").mkdir()
+    monkeypatch.chdir(tmp_path / "project")
+    out = flat(CliRunner().invoke(app, args).output)
+    assert "No config file found for: Claude Desktop, Claude Code, VS Code, Windsurf." in out
+    assert "place Zirah does not check" in out
+    assert "not valid JSON" in out
+
+
+def test_no_note_when_every_client_was_found(tmp_path: Path) -> None:
+    home, project, appdata = build_home(tmp_path, "linux")
+    result = discover(home=home, cwd=project, platform="linux", appdata=appdata, env={})
+    assert result.not_found == ()
+    assert "No config file found" not in shown(result)
+    assert "Paths checked" not in shown(result)

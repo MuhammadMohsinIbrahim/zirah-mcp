@@ -226,11 +226,31 @@ commas (JSONC) are accepted.
 
 | Client | User config | Project config (current directory) |
 |---|---|---|
-| Claude Desktop | Windows `%APPDATA%\Claude\claude_desktop_config.json`, macOS `~/Library/Application Support/Claude/claude_desktop_config.json`, Linux `~/.config/Claude/claude_desktop_config.json` | — |
+| Claude Desktop | `claude_desktop_config.json` in the Claude data folder: Windows see below, macOS `~/Library/Application Support/Claude`, Linux `~/.config/Claude` | none |
 | Claude Code | `~/.claude.json` (user servers and per-project servers) | `.mcp.json` |
 | Cursor | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
 | VS Code | `mcp.json` and `settings.json` (`mcp.servers`) in the user folder: Windows `%APPDATA%\Code\User`, macOS `~/Library/Application Support/Code/User`, Linux `~/.config/Code/User` | `.vscode/mcp.json` |
-| Windsurf | `~/.codeium/windsurf/mcp_config.json` | — |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` | none |
+
+On Windows, the file Claude Desktop uses depends on its version and on how it was installed.
+Zirah cannot tell which one is active, so it reads `claude_desktop_config.json` in all of these
+folders:
+
+- `%APPDATA%\Claude`
+- `%LOCALAPPDATA%\Claude-Data` and the folders in it
+- `%LOCALAPPDATA%\Packages\<package>\LocalCache\Roaming\Claude`, for packages named `Claude_*`,
+  `AnthropicPBC.Claude_*` or `Anthropic.ClaudeDesktop_*`
+
+On every system it also reads the `Claude-3p` folder, which stands next to each `Claude` folder
+(on Windows also in `%LOCALAPPDATA%`), and the folder in `CLAUDE_USER_DATA_DIR`.
+
+For each server the output shows the config file it came from and, for Claude Desktop, the type
+of install. If two Claude Desktop files list different servers, a warning shows what differs. A
+file without servers is reported as found. If a client has no config file, it is named, and if
+no server is found at all, every path that was checked is listed.
+
+Claude Desktop servers installed as extensions (`.dxt`, `.mcpb`) are not in the config file.
+Zirah does not check them yet.
 
 It also reads your approved list if there is one (see above).
 
