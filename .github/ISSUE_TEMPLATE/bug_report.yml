@@ -15,7 +15,7 @@ body:
     attributes:
       label: Zirah version
       description: Output of `zirah --version`.
-      placeholder: zirah 0.1.0
+      placeholder: zirah 0.1.1
     validations:
       required: true
   - type: dropdown

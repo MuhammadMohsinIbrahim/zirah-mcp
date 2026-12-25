@@ -13,7 +13,7 @@ body:
     attributes:
       label: Zirah and rule pack version
       description: The last line of the terminal report, or `rulepack_version` in JSON output.
-      placeholder: "zirah 0.1.0, rule pack 2026.10.1"
+      placeholder: "zirah 0.1.1, rule pack 2026.12.1"
     validations:
       required: true
   - type: input
