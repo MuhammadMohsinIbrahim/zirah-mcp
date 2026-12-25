@@ -18,14 +18,18 @@ from typing import Any, ClassVar, Final, final
 
 import httpx
 
+from zirah import egress
 from zirah.llm.redact import redact_payload
-from zirah.models import LlmInfo, LlmProvider
+from zirah.models import LlmProvider, LlmReason
 
 TEMPERATURE: Final = 0.0
 """Every provider is called with temperature 0 so results are as repeatable as it allows."""
 
 DEFAULT_TIMEOUT_S: Final = 60.0
-"""Seconds allowed for one LLM request, connection included."""
+"""Seconds to wait for a provider to answer one request, unless the provider sets its own."""
+
+SENT_TEXT: Final = "manifest text, with known secrets redacted,"
+"""What the egress notice says goes to an LLM provider."""
 
 MAX_RESPONSE_BYTES: Final = 1024 * 1024
 """Larger responses are refused: the judge only needs a small JSON verdict."""
@@ -35,7 +39,12 @@ MAX_OUTPUT_TOKENS: Final = 2048
 
 
 class LlmError(Exception):
-    """An LLM call failed. The message is for the user and never contains secrets."""
+    """An LLM call failed. The message is for the user and never contains secrets. ``reason``
+    is the fixed code recorded in the scan result."""
+
+    def __init__(self, message: str, reason: LlmReason = LlmReason.INVALID_REPLY) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class LlmRateLimitError(LlmError):
@@ -59,15 +68,17 @@ class LlmClient(ABC):
         self.model = model
         self._timeout = timeout
         self._transport = transport
+        self.selected_by = "the calling code"
+        """What chose this provider, for the egress notice: ``--llm`` or ``ZIRAH_LLM``."""
+
+    @property
+    def timeout(self) -> float:
+        return self._timeout
 
     @property
     def temperature(self) -> float | None:
         """The temperature sent with each request, or ``None`` when the model takes none."""
         return TEMPERATURE
-
-    @property
-    def info(self) -> LlmInfo:
-        return LlmInfo(provider=self.provider, model=self.model, temperature=self.temperature)
 
     @abstractmethod
     def complete_json(self, system: str, user: str, schema: dict[str, Any]) -> str:
@@ -79,39 +90,47 @@ class LlmClient(ABC):
         """POST ``payload`` as JSON and return the decoded JSON response.
 
         The one way a provider sends anything. Secret values in ``payload`` are redacted first;
-        if redaction fails for any reason, nothing is sent (fail closed). ``headers`` carry the
-        provider's own API key and are sent as given.
+        if redaction fails for any reason, nothing is sent (fail closed). The destination is
+        then announced on stderr. ``headers`` carry the provider's own API key and are sent as
+        given.
         """
         try:
             body = redact_payload(payload)
         except Exception:  # fail closed: an unredacted body must never be sent
             raise LlmError(
-                f"{self.provider}: could not redact secrets from the request; nothing was sent"
+                f"{self.provider}: could not redact secrets from the request; nothing was sent",
+                LlmReason.REDACTION_FAILED,
             ) from None
+        egress.announce(f"{self.provider} at {egress.origin(url)}", SENT_TEXT, self.selected_by)
         try:
             with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
                 response = client.post(url, json=body, headers=headers)
         except httpx.TimeoutException:
-            raise LlmError(f"{self.provider}: no response within {self._timeout:g} s") from None
+            raise LlmError(
+                f"{self.provider}: no response within {self._timeout:g} s", LlmReason.TIMEOUT
+            ) from None
         except httpx.HTTPError as exc:
             reason = type(exc).__name__
-            raise LlmError(f"{self.provider}: cannot reach {_origin(url)} ({reason})") from None
+            raise LlmError(
+                f"{self.provider}: cannot reach {egress.origin(url)} ({reason})",
+                LlmReason.CONNECTION,
+            ) from None
 
         if response.status_code == 429:
-            raise LlmRateLimitError(f"{self.provider}: rate limited (HTTP 429); try again later")
+            raise LlmRateLimitError(
+                f"{self.provider}: rate limited (HTTP 429); try again later", LlmReason.HTTP_ERROR
+            )
         if response.status_code >= 400:
-            raise LlmError(f"{self.provider}: request failed with HTTP {response.status_code}")
+            raise LlmError(
+                f"{self.provider}: request failed with HTTP {response.status_code}",
+                LlmReason.HTTP_ERROR,
+            )
         if len(response.content) > MAX_RESPONSE_BYTES:
             raise LlmError(f"{self.provider}: response larger than {MAX_RESPONSE_BYTES} bytes")
         try:
             return json.loads(response.content)
         except ValueError:
             raise LlmError(f"{self.provider}: response is not valid JSON") from None
-
-
-def _origin(url: str) -> str:
-    parsed = httpx.URL(url)
-    return f"{parsed.scheme}://{parsed.host}" + (f":{parsed.port}" if parsed.port else "")
 
 
 def dig(data: Any, *path: str | int) -> Any:

@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from zirah.analyzers.base import Analyzer, ScanContext
-from zirah.models import Engine, Evidence, Finding, Manifest, Module, Target
+from zirah.egress import remote_label
+from zirah.models import Engine, Evidence, Finding, Manifest, Module, Target, TargetKind
 from zirah.rulepack import Rule, Surface, secret_spans
 
 BACKSLASH = chr(92)
@@ -199,7 +200,8 @@ def redact_secrets(text: str, rules: Sequence[Rule]) -> str:
 
 
 def redact_target(target: Target, rules: Sequence[Rule]) -> Target:
-    """``target`` with secrets in its location and arguments redacted.
+    """``target`` with secrets in its location and arguments redacted. A URL becomes its host
+    and a short hash of the rest (:func:`zirah.egress.remote_label`).
 
     Arguments are matched as one command line (so ``--token VALUE`` is seen as a pair); an
     argument that holds part of a secret but no whole one is redacted as a whole.
@@ -215,9 +217,9 @@ def redact_target(target: Target, rules: Sequence[Rule]) -> Target:
         cleaned = redact_secrets(arg, rules)
         overlaps = any(s < start + len(arg) and e > start for s, e in spans)
         args.append(cleaned if cleaned != arg or not overlaps else redact(arg))
-    return target.model_copy(
-        update={"location": redact_secrets(target.location, rules), "args": tuple(args)}
-    )
+    http = target.kind is TargetKind.HTTP
+    location = remote_label(target.location) if http else redact_secrets(target.location, rules)
+    return target.model_copy(update={"location": location, "args": tuple(args)})
 
 
 class RuleAnalyzer(Analyzer):
@@ -243,6 +245,7 @@ class RuleAnalyzer(Analyzer):
         # Patterns are read once here: pydantic private attributes are slow to look up.
         rules = [(rule, rule.pattern) for rule in ctx.rules.for_module(self.module)]
         secret_rules = ctx.rules.for_module(Module.D4)
+        remote = ctx.target.kind is TargetKind.HTTP
         findings: list[Finding] = []
         for field in iter_text(manifest, ctx.target):
             norm = normalize(field.text) if self.match_nfkc else None
@@ -251,6 +254,8 @@ class RuleAnalyzer(Analyzer):
                     continue
                 snippet = self._evidence(rule, pattern, field, norm, manifest, secret_rules)
                 if snippet is not None:
+                    if remote and field.surface is Surface.TARGET:
+                        snippet = remote_label(field.text)  # evidence never quotes the URL
                     snippet = redact_secrets(snippet, secret_rules)
                     findings.append(self._finding(rule, field, snippet))
         return findings

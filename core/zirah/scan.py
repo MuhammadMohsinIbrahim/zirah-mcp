@@ -19,6 +19,7 @@ from typing import Any, Literal
 from zirah.analyzers.base import Analyzer, ScanContext, discover_analyzers
 from zirah.analyzers.common import redact_target
 from zirah.discover import DiscoveredServer
+from zirah.egress import remote_label
 from zirah.judge import Judge
 from zirah.llm.base import LlmClient
 from zirah.loaders import Loaded, LoaderError, load_static
@@ -90,7 +91,8 @@ def load_target(
     kind = target_kind(target, args)
     if kind is TargetKind.HTTP:
         if args:
-            raise LoaderError(f"{target}: extra arguments only apply to stdio commands")
+            label = remote_label(target)
+            raise LoaderError(f"{label}: extra arguments only apply to stdio commands")
         return load_http(target, transport=transport)
     if kind is TargetKind.STATIC:
         return load_static(Path(target))
@@ -142,19 +144,31 @@ def scan_loaded(
         # Collected in submission order, so the result does not depend on thread timing.
         outcomes = [future.result() for future in futures]
 
+    llm_tried = judge is not None and any(cls.engine is Engine.LLM for cls in classes)
+    llm_complete = llm_tried and not any(
+        isinstance(outcome, AnalyzerFailure)
+        for cls, outcome in zip(classes, outcomes, strict=True)
+        if cls.engine is Engine.LLM
+    )
+    engines = _engines(classes, llm_complete=llm_complete)
+    if not engines:
+        raise ScanError("the LLM review did not finish and no other analyzer was selected")
+
     findings: dict[str, Finding] = {}
     failures: list[AnalyzerFailure] = []
-    for outcome in outcomes:
+    for cls, outcome in zip(classes, outcomes, strict=True):
         if isinstance(outcome, AnalyzerFailure):
             failures.append(outcome)
             continue
+        if cls.engine is Engine.LLM and not llm_complete:
+            continue  # part of a review is not reported as if it were the whole
         for finding in outcome:
             findings.setdefault(finding.id, finding)
 
     deduped = tuple(findings.values())
     scored = score(deduped)
     result = ScanResult(
-        # Secrets in the command line or URL stay out of every report.
+        # Secrets in the command line and the path of a URL stay out of every report.
         target=redact_target(loaded.target, pack.for_module(Module.D4)),
         manifest_sha256=manifest_sha256,
         rulepack_version=pack.version,
@@ -163,8 +177,8 @@ def scan_loaded(
         grade=scored.grade,
         started_at=started_at,
         finished_at=clock(),
-        engines_used=_engines(classes),
-        llm=judge.info if judge and Engine.LLM in _engines(classes) else None,
+        engines_used=engines,
+        llm=judge.info(complete=llm_complete) if judge and llm_tried else None,
         score_breakdown=scored.breakdown,
     )
     return Scan(result=result, manifest=loaded.manifest, score=scored, failures=tuple(failures))
@@ -179,8 +193,10 @@ def _run(
         return AnalyzerFailure(analyzer=cls.name, error=f"{type(exc).__name__}: {exc}")
 
 
-def _engines(classes: Sequence[type[Analyzer]]) -> tuple[Engine, ...]:
-    return tuple({cls.engine: None for cls in classes})
+def _engines(classes: Sequence[type[Analyzer]], *, llm_complete: bool) -> tuple[Engine, ...]:
+    """The engines that finished: an LLM review that did not is left out."""
+    used = {cls.engine: None for cls in classes}
+    return tuple(engine for engine in used if engine is not Engine.LLM or llm_complete)
 
 
 # --- Several targets ------------------------------------------------------------------------------
@@ -245,7 +261,11 @@ def scan_all(
             if target.kind is TargetKind.STDIO:
                 loaded = load_stdio(target.location, target.args, allow_exec=True, env=server.env)
             else:
-                loaded = load_http(target.location, transport=server.transport)
+                loaded = load_http(
+                    target.location,
+                    transport=server.transport,
+                    selected_by="client config (scan --all)",
+                )
             outcome = scan_loaded(
                 loaded, rules=pack, analyzers=analyzers, clock=clock, started_at=started_at, llm=llm
             )

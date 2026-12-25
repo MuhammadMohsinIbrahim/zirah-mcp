@@ -125,6 +125,24 @@ class LlmProvider(StrEnum):
     ANTHROPIC = "anthropic"
 
 
+class LlmStatus(StrEnum):
+    """Whether the LLM judge finished its review."""
+
+    COMPLETE = "complete"
+    INCOMPLETE = "incomplete"
+
+
+class LlmReason(StrEnum):
+    """Why an LLM review is incomplete. A fixed code, never the provider's own error text."""
+
+    TIMEOUT = "timeout"
+    CONNECTION = "connection"
+    HTTP_ERROR = "http_error"
+    INVALID_REPLY = "invalid_reply"
+    REDACTION_FAILED = "redaction_failed"
+    INTERNAL_ERROR = "internal_error"
+
+
 class TargetKind(StrEnum):
     STDIO = "stdio"
     HTTP = "http"
@@ -145,7 +163,9 @@ class Grade(StrEnum):
 class Target(_Model):
     """What was scanned.
 
-    ``location`` is the command for stdio, the URL for http, or the file path for static.
+    ``location`` is the command for stdio, the URL for http, or the file path for static. In a
+    result, an http location is only ``scheme://host[:port]`` and a short hash of the path and
+    query (``zirah.egress.remote_label``).
     Environment variables are deliberately not part of the target: they often hold secrets
     and must never end up in a report or attestation.
     """
@@ -307,12 +327,23 @@ class LlmInfo(_Model):
     """Which model judged a scan, and how. LLM findings are only explainable with this
     recorded: ``prompt_sha256`` identifies the judge prompt and reply schema, and
     ``temperature`` is what was sent (``None`` for models that take no sampling parameters).
+
+    ``status`` has no default, so a review that did not finish cannot be recorded as a full one
+    by accident. ``reason`` is set exactly when the review is incomplete.
     """
 
     provider: LlmProvider
     model: NonEmptyStr
     prompt_sha256: Sha256Hex | None = None
     temperature: Annotated[float, Field(ge=0)] | None = None
+    status: LlmStatus
+    reason: LlmReason | None = None
+
+    @model_validator(mode="after")
+    def _reason_matches_status(self) -> LlmInfo:
+        if (self.status is LlmStatus.INCOMPLETE) != (self.reason is not None):
+            raise ValueError("reason must be set exactly when the LLM review is incomplete")
+        return self
 
 
 class ScoreDeduction(_Model):
@@ -358,8 +389,9 @@ class ScanResult(_Model):
     are computed by ``zirah.scoring``, which alone defines the weights and grade
     thresholds, and every point deducted must trace back to ``findings``;
     ``score_breakdown``, when present, lists exactly those points per finding id.
-    ``engines_used`` lists every engine that ran, including ones that found nothing, and
-    ``llm`` is set exactly when the LLM engine ran.
+    ``engines_used`` lists every engine that finished, including ones that found nothing.
+    ``llm`` is set when an LLM review was tried, and ``engines_used`` has the LLM engine only
+    when that review is complete.
     ``signature`` stays ``None`` until attestations land (v0.3).
     """
 
@@ -401,8 +433,8 @@ class ScanResult(_Model):
         llm_ran = Engine.LLM in self.engines_used
         if llm_ran and self.llm is None:
             raise ValueError("llm must be set when the llm engine ran")
-        if not llm_ran and self.llm is not None:
-            raise ValueError("llm is set but the llm engine is not in engines_used")
+        if self.llm is not None and llm_ran != (self.llm.status is LlmStatus.COMPLETE):
+            raise ValueError("engines_used must list llm exactly when the LLM review is complete")
 
         if self.score_breakdown is not None:
             self._check_breakdown(self.score_breakdown, set(ids))

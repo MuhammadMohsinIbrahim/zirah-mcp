@@ -13,7 +13,6 @@ from zirah.cli import EXIT_CLEAN, EXIT_ERROR, app
 from zirah.llm import LlmError, LlmRateLimitError, resolve
 from zirah.llm.base import MAX_RESPONSE_BYTES, TEMPERATURE, dig
 from zirah.llm.ollama import DEFAULT_HOST, DEFAULT_MODEL, OllamaClient, normalize_host
-from zirah.models import LlmInfo, LlmProvider
 
 SCHEMA: dict[str, Any] = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
 BENIGN = str(Path(__file__).parent / "fixtures" / "analyzers" / "benign" / "everyday_tools.json")
@@ -44,7 +43,7 @@ def test_flag_overrides_env_and_model_may_contain_colons() -> None:
     client = resolve("ollama:qwen2.5:7b", env={"ZIRAH_LLM": "none", "OLLAMA_HOST": "gpu:11434"})
     assert isinstance(client, OllamaClient)
     assert (client.model, client.host) == ("qwen2.5:7b", "http://gpu:11434")
-    assert client.info == LlmInfo(provider=LlmProvider.OLLAMA, model="qwen2.5:7b", temperature=0.0)
+    assert client.temperature == 0.0
 
 
 @pytest.mark.parametrize(

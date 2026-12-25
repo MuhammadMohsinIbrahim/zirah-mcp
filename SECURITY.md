@@ -70,9 +70,9 @@ listed in [PRIVACY.md](PRIVACY.md).
 Zirah connects only where you tell it to: the URL you scan, the remote servers in your
 configs with `scan --all`, and the LLM provider you choose with `--llm` or `ZIRAH_LLM`.
 
-Status: a URL, `scan --all` and `--llm` are visible in the command you run. A provider
-chosen only through the `ZIRAH_LLM` environment variable is not yet named in the output.
-That notice is planned for 0.1.1.
+Before the first request to each destination, Zirah prints a notice on stderr with the
+destination, what is sent and what selected it. Version 0.1.0 does not print it, so there a
+provider chosen only through `ZIRAH_LLM` is not named in the output.
 
 ## Supported versions
 

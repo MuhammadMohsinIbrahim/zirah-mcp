@@ -20,9 +20,9 @@ from typing import Annotated, NoReturn
 import typer
 from rich.console import Console
 
-from zirah import __version__
+from zirah import __version__, egress
 from zirah.discover import discover
-from zirah.llm import LlmClient, LlmError, resolve
+from zirah.llm import MAX_TIMEOUT_S, MIN_TIMEOUT_S, LlmClient, LlmError, resolve
 from zirah.loaders import LoaderError
 from zirah.loaders.stdio import EXEC_WARNING
 from zirah.models import Severity, TargetKind
@@ -30,7 +30,7 @@ from zirah.report import discover as discover_report
 from zirah.report import json as json_report
 from zirah.report import markdown, sarif, terminal
 from zirah.report import session as session_report
-from zirah.report.common import score_text
+from zirah.report.common import LLM_INCOMPLETE, llm_incomplete_text, score_text
 from zirah.scan import Scan, ScanError, scan, scan_all, target_kind
 
 EXIT_CLEAN = 0
@@ -127,6 +127,20 @@ def scan_command(
             show_default=False,
         ),
     ] = None,
+    llm_timeout: Annotated[
+        int | None,
+        typer.Option(
+            "--llm-timeout",
+            metavar="SECONDS",
+            min=MIN_TIMEOUT_S,
+            max=MAX_TIMEOUT_S,
+            help=(
+                "Longest wait for each LLM answer (default 300 for ollama, 60 for openai and "
+                "anthropic). Env: ZIRAH_LLM_TIMEOUT."
+            ),
+            show_default=False,
+        ),
+    ] = None,
     transport: Annotated[
         HttpTransport,
         typer.Option("--transport", help="HTTP transport for URL targets."),
@@ -154,6 +168,7 @@ def scan_command(
     could be scanned; a single server that cannot be reached is reported, not fatal.
     """
     _safe_stdout()
+    egress.reset()
     stderr = Console(stderr=True, highlight=False, soft_wrap=True)
     if every == (target is not None):
         message = (
@@ -162,7 +177,7 @@ def scan_command(
         stderr.print(f"error: {message}", markup=False)
         raise typer.Exit(EXIT_ERROR)
     try:
-        client = resolve(llm)
+        client = resolve(llm, timeout=llm_timeout)
     except LlmError as exc:
         stderr.print(f"error: {exc}", markup=False)
         raise typer.Exit(EXIT_ERROR) from None
@@ -191,6 +206,7 @@ def scan_command(
         result = outcome.result
         stderr.print(
             f"Grade {result.grade}, trust score {score_text(result)}, "
+            f"{LLM_INCOMPLETE + ', ' if llm_incomplete_text(result) else ''}"
             f"{len(result.findings)} findings. {output_format} report written to {output}",
             markup=False,
         )

@@ -26,14 +26,15 @@ from typing import Any
 
 import pytest
 
+from zirah import egress
 from zirah.llm import ENV_VAR as LLM_ENV_VAR
-from zirah.llm import anthropic, openai
+from zirah.llm import TIMEOUT_ENV_VAR, anthropic, openai
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEST_COLUMNS = "100"
 """Console width for CLI output in tests; the same as ``terminal.REPORT_WIDTH``."""
 
-CLEARED_ENV = (openai.KEY_ENV, anthropic.KEY_ENV, LLM_ENV_VAR, "OLLAMA_HOST")
+CLEARED_ENV = (openai.KEY_ENV, anthropic.KEY_ENV, LLM_ENV_VAR, TIMEOUT_ENV_VAR, "OLLAMA_HOST")
 """Removed before every test: real provider keys, and variables that pick or point an LLM."""
 
 
@@ -41,6 +42,12 @@ CLEARED_ENV = (openai.KEY_ENV, anthropic.KEY_ENV, LLM_ENV_VAR, "OLLAMA_HOST")
 def pinned_console_width(monkeypatch: pytest.MonkeyPatch) -> None:
     """Rich reads ``COLUMNS`` when output is not a terminal (as under ``CliRunner``)."""
     monkeypatch.setenv("COLUMNS", TEST_COLUMNS)
+
+
+@pytest.fixture(autouse=True)
+def fresh_egress_notices() -> None:
+    """Each test starts a new run, so its first contact with a destination is announced."""
+    egress.reset()
 
 
 @pytest.fixture(autouse=True)

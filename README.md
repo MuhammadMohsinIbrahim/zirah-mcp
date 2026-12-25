@@ -122,8 +122,8 @@ the test suite reports it as soon as a fix lands.
 
 We tried the optional LLM judge on TC07, TC08, TC10 and TC12 with a local llama3.1:8b
 model through Ollama on one laptop without a dedicated GPU (Intel Core i7-1265U, 32 GB
-RAM), three runs per case. With the 60-second time limit in Zirah 0.1, 10 of the 12 runs
-did not finish. With the limit raised to 300 seconds, TC08 was caught in all three runs,
+RAM), three runs per case. With the fixed 60-second time limit of 0.1.0, 10 of the 12
+runs did not finish. With 300 seconds, now the default for Ollama, TC08 was caught in all three runs,
 but with a different rule and grade between runs. TC07 and TC12 were missed in all three
 runs, and TC10 did not finish in any run. Finished runs took 32 to 154 seconds. So --llm
 with this model does not reliably catch these cases.
@@ -176,7 +176,7 @@ list of those. Supported MCP protocol versions: 2024-11-05, 2025-03-26, 2025-06-
 |---|---|
 | 0 | No findings at or above `--fail-on` (default `high`; `info` fails on any finding, `none` never fails) |
 | 1 | At least one finding at or above `--fail-on` (`discover`: servers missing from the approved list) |
-| 2 | Usage error, target not loadable, report not writable, or an analyzer failed |
+| 2 | Usage error, target not loadable, report not writable, an analyzer failed, or the LLM review did not finish |
 
 ### Running stdio servers (`--allow-exec`)
 
@@ -219,8 +219,11 @@ commas (JSONC) are accepted.
 It also reads your approved list if there is one (see above).
 
 What the output shows: each server's client, name, command or URL, and the **names** of its
-environment variables and headers. Their **values** are never shown, and command arguments and
-URLs go through the same secret redaction as scan reports (for example `ghp_****`). See
+environment variables and headers. Their **values** are never shown, and command arguments go
+through the same secret redaction as scan reports (for example `ghp_****`). A URL is shown as
+its host and a short hash of the rest, for example `https://mcp.example.com path#1f0c9a`,
+because a path or query can hold a token. In the approved list you can write the full URL or
+this short form. See
 [PRIVACY.md](PRIVACY.md) for everything Zirah does and does not send.
 
 ### LLM judge
@@ -233,6 +236,21 @@ URLs go through the same secret redaction as scan reports (for example `ghp_****
 | `anthropic[:model]` | `ANTHROPIC_API_KEY` |
 
 API keys are read only from the environment and sent only to the selected provider.
+
+`--llm-timeout SECONDS` (or `ZIRAH_LLM_TIMEOUT`) sets how long to wait for each answer, from 1
+to 1800. The default is 300 for Ollama and 60 for OpenAI and Anthropic. A large manifest needs
+several requests, which run one after another.
+
+If the review does not finish, every report says "LLM review incomplete" next to the grade,
+the grade covers the static rules only, and the exit code is 2.
+
+Before anything is sent, Zirah names the destination on stderr, once per run:
+
+```
+notice: sending manifest text, with known secrets redacted, to ollama at http://localhost:11434 (selected by --llm)
+```
+
+A scan of a remote server prints the same kind of notice.
 
 ## How it works
 

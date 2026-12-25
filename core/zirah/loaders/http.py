@@ -21,7 +21,8 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from zirah import __version__
+from zirah import __version__, egress
+from zirah.egress import remote_label
 from zirah.loaders.base import Loaded, LoaderError
 from zirah.loaders.mcp_client import (
     MAX_MESSAGE_BYTES,
@@ -39,6 +40,8 @@ CONNECT_TIMEOUT_S: Final = 10.0
 """Longest wait for a connection, and for an SSE server's ``endpoint`` event."""
 SESSION_HEADER: Final = "mcp-session-id"
 USER_AGENT: Final = f"zirah/{__version__}"
+SENT_REQUESTS: Final = "standard MCP list requests"
+"""What the egress notice says goes to a scanned server."""
 RPC_HTTP_ERROR: Final = -32001
 """JSON-RPC code used for an HTTP error that came without a JSON-RPC body."""
 
@@ -50,9 +53,14 @@ def load_http(
     request_timeout: float = REQUEST_TIMEOUT_S,
     total_timeout: float = TOTAL_TIMEOUT_S,
     http_transport: httpx.BaseTransport | None = None,
+    selected_by: str = "scan target",
 ) -> Loaded:
-    """Read the manifest at ``url``. ``http_transport`` is for tests."""
+    """Read the manifest at ``url``. ``http_transport`` is for tests. ``selected_by`` says in
+    the egress notice why this server is contacted. Messages name the server by its
+    :func:`~zirah.egress.remote_label`, because its path or query may hold a token."""
     _check_url(url)
+    label = remote_label(url)
+    egress.announce(label, SENT_REQUESTS, selected_by)
     use_sse = transport == "sse" or (transport == "auto" and _path(url).endswith("/sse"))
     if not use_sse:
         try:
@@ -62,12 +70,12 @@ def load_http(
         except _NotStreamableError:
             if transport == "streamable-http":
                 raise LoaderError(
-                    f"{url}: not a Streamable HTTP MCP endpoint (HTTP 404/405)"
+                    f"{label}: not a Streamable HTTP MCP endpoint (HTTP 404/405)"
                 ) from None
             use_sse = True
     if use_sse:
         data = _fetch(SseTransport(url, http_transport), request_timeout, total_timeout)
-    manifest = parse_manifest(data, url)
+    manifest = parse_manifest(data, label)
     return Loaded(
         target=Target(kind=TargetKind.HTTP, location=url, name=manifest.server_name),
         manifest=manifest,
@@ -92,7 +100,8 @@ class _NotStreamableError(LoaderError):
 
 class StreamableHttpTransport(Transport):
     def __init__(self, url: str, http_transport: httpx.BaseTransport | None = None) -> None:
-        self.source = url
+        self.source = remote_label(url)
+        self._url = url
         self._client = _client(http_transport)
         self._session: str | None = None
         self._first = True
@@ -104,7 +113,7 @@ class StreamableHttpTransport(Transport):
         first, self._first = self._first, False
         try:
             with self._client.stream(
-                "POST", self.source, json=message, headers=self._headers(headers), timeout=timeout
+                "POST", self._url, json=message, headers=self._headers(headers), timeout=timeout
             ) as response:
                 if first and response.status_code in (404, 405):
                     raise _NotStreamableError(self.source)
@@ -121,7 +130,7 @@ class StreamableHttpTransport(Transport):
     def notify(self, message: dict[str, Any], *, headers: Mapping[str, str]) -> None:
         try:
             self._client.post(
-                self.source, json=message, headers=self._headers(headers), timeout=CONNECT_TIMEOUT_S
+                self._url, json=message, headers=self._headers(headers), timeout=CONNECT_TIMEOUT_S
             )
         except httpx.HTTPError as exc:
             raise _connection_error(self.source, exc) from None
@@ -129,7 +138,7 @@ class StreamableHttpTransport(Transport):
     def close(self) -> None:
         if self._session:
             with contextlib.suppress(httpx.HTTPError):
-                self._client.delete(self.source, headers=self._headers({}), timeout=2.0)
+                self._client.delete(self._url, headers=self._headers({}), timeout=2.0)
         self._client.close()
 
     def _headers(self, extra: Mapping[str, str]) -> dict[str, str]:
@@ -140,7 +149,7 @@ class StreamableHttpTransport(Transport):
 
     def _response(self, response: httpx.Response, msg_id: Any, deadline: float) -> dict[str, Any]:
         if response.status_code in (301, 302, 303, 307, 308):
-            location = response.headers.get("location", "?")
+            location = remote_label(urljoin(self._url, response.headers.get("location", "")))
             raise LoaderError(
                 f"{self.source}: redirected to {location}; scan the final URL instead"
             )
@@ -174,7 +183,8 @@ class SseTransport(Transport):
     """The HTTP+SSE transport: one GET event stream for responses, POSTs to its endpoint."""
 
     def __init__(self, url: str, http_transport: httpx.BaseTransport | None = None) -> None:
-        self.source = url
+        self.source = remote_label(url)
+        self._url = url
         self._client = _client(http_transport)
         self._messages: queue.Queue[Any] = queue.Queue()
         self._endpoint: str | None = None
@@ -185,7 +195,9 @@ class SseTransport(Transport):
         self._thread.start()
         if not self._ready.wait(CONNECT_TIMEOUT_S):
             self.close()
-            raise LoaderError(f"{url}: no SSE endpoint event within {CONNECT_TIMEOUT_S:g} s")
+            raise LoaderError(
+                f"{self.source}: no SSE endpoint event within {CONNECT_TIMEOUT_S:g} s"
+            )
         if self._error is not None:
             self.close()
             raise self._error
@@ -236,7 +248,7 @@ class SseTransport(Transport):
         try:
             with self._client.stream(
                 "GET",
-                self.source,
+                self._url,
                 headers={"Accept": "text/event-stream"},
                 timeout=CONNECT_TIMEOUT_S,
             ) as response:
@@ -262,10 +274,11 @@ class SseTransport(Transport):
             self._fail(LoaderError(f"{self.source}: the SSE stream ended"))
 
     def _resolve_endpoint(self, data: str) -> str:
-        endpoint = urljoin(self.source, data.strip())
-        if _origin(endpoint) != _origin(self.source):
+        endpoint = urljoin(self._url, data.strip())
+        if _origin(endpoint) != _origin(self._url):
             raise LoaderError(
-                f"{self.source}: the SSE endpoint points to another origin: {endpoint}"
+                f"{self.source}: the SSE endpoint points to another origin: "
+                f"{remote_label(endpoint)}"
             )
         return endpoint
 
@@ -364,7 +377,7 @@ def _match(data: Any, msg_id: Any) -> dict[str, Any] | None:
 def _check_url(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise LoaderError(f"{url}: expected an http(s) URL")
+        raise LoaderError(f"{remote_label(url)}: expected an http(s) URL")
 
 
 def _path(url: str) -> str:

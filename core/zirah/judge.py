@@ -36,6 +36,8 @@ from zirah.models import (
     Evidence,
     Finding,
     LlmInfo,
+    LlmReason,
+    LlmStatus,
     Manifest,
     Module,
     canonical_json,
@@ -176,9 +178,21 @@ class Judge:
         identity = {"version": JUDGE_VERSION, "system": self.system_prompt, "schema": self.schema}
         return hashlib.sha256(canonical_json(identity)).hexdigest()
 
-    @property
-    def info(self) -> LlmInfo:
-        return self.client.info.model_copy(update={"prompt_sha256": self.prompt_sha256})
+    def info(self, *, complete: bool) -> LlmInfo:
+        """The record of this review for the scan result. An incomplete review carries the
+        fixed code of the error that stopped it."""
+        reason = None
+        if not complete:
+            error = self._error
+            reason = error.reason if isinstance(error, LlmError) else LlmReason.INTERNAL_ERROR
+        return LlmInfo(
+            provider=self.client.provider,
+            model=self.client.model,
+            prompt_sha256=self.prompt_sha256,
+            temperature=self.client.temperature,
+            status=LlmStatus.COMPLETE if complete else LlmStatus.INCOMPLETE,
+            reason=reason,
+        )
 
     # --- Judging -----------------------------------------------------------------------------
 
@@ -256,7 +270,8 @@ class Judge:
         except Exception:  # fail closed: no unredacted text may reach a provider
             raise LlmError(
                 f"{self.client.provider}: could not redact secrets from the judge request; "
-                "nothing was sent"
+                "nothing was sent",
+                LlmReason.REDACTION_FAILED,
             ) from None
 
     def _ask(self, batch: Sequence[_Field]) -> list[_Verdict]:

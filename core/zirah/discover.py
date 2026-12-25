@@ -6,7 +6,8 @@ not on the user's approved list (``~/.config/zirah/approved.yaml``).
 
 Read-only and offline: nothing is executed, nothing is sent anywhere, and there is no upload
 path. Secrets stay out of the output: environment and header *values* are never shown (only
-their names), and arguments and URLs go through the D4 secret redaction.
+their names), arguments go through the D4 secret redaction, and a URL is shown as its host and
+a short hash of the rest.
 """
 
 from __future__ import annotations
@@ -76,7 +77,7 @@ class DiscoveredServer(BaseModel):
     raw_args: tuple[str, ...] = Field(default=(), exclude=True, repr=False)
     """The arguments as configured (``args`` is the redacted copy for display)."""
     raw_url: str | None = Field(default=None, exclude=True, repr=False)
-    """The URL as configured (``url`` is the redacted copy for display)."""
+    """The URL as configured (``url`` is its label for display, see ``egress``)."""
 
     def target(self) -> Target:
         """The target to scan, with the configured (unredacted) URL or arguments. Scan
@@ -348,13 +349,14 @@ def _read_approved(path: Path, warnings: list[str]) -> list[dict[str, str]] | No
 
 
 def _matches(server: DiscoveredServer, entry: Mapping[str, str]) -> bool:
-    actual = {
-        "name": server.name,
-        "client": server.client,
-        "command": server.command_line if server.kind == "stdio" else None,
-        "url": server.url,
+    """Whether every key of ``entry`` matches. A URL matches as configured, or as shown."""
+    actual: dict[str, tuple[str | None, ...]] = {
+        "name": (server.name,),
+        "client": (server.client,),
+        "command": (server.command_line,) if server.kind == "stdio" else (),
+        "url": (server.raw_url, server.url),
     }
-    return all(actual.get(key) == value for key, value in entry.items())
+    return all(value in actual[key] for key, value in entry.items())
 
 
 # --- JSONC -----------------------------------------------------------------------------------

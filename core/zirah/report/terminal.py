@@ -26,6 +26,7 @@ from zirah.report.common import (
     display_snippet,
     escape_text,
     group_by_location,
+    llm_incomplete_text,
     one_line,
     score_formula,
     score_text,
@@ -98,6 +99,9 @@ def _header(scan: Scan) -> RenderableType:
     lines.append(f" Grade {result.grade} ", style=GRADE_STYLE[result.grade])
     lines.append("  Trust score ", style="bold")
     lines.append(score_text(result) + "\n", style="bold")
+    incomplete = llm_incomplete_text(result)
+    if incomplete:
+        lines.append(incomplete + "\n", style="bold yellow")
     if result.findings:
         lines.append(GRADE_MEANING[result.grade] + "\n")
 

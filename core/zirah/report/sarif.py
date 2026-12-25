@@ -4,8 +4,8 @@
   and carrying ``security-severity`` (from ``scoring.SECURITY_SEVERITY``) and ``precision``.
 - One ``result`` per finding. Its JSON Pointer is a logical location; static manifest files are
   also given as the physical artifact. The finding id is the stable fingerprint.
-- The trust score and grade are run properties; failed analyzers become tool execution
-  notifications and mark the invocation unsuccessful.
+- The trust score, the grade and the state of the LLM review are run properties;
+  failed analyzers become tool execution notifications and mark the invocation unsuccessful.
 
 The output is ASCII-only JSON, so invisible characters in snippets appear as ``\\u`` escapes
 in the file.
@@ -20,6 +20,7 @@ from typing import Any
 
 from zirah.analyzers.common import TARGET_PREFIX
 from zirah.models import Finding, Severity, Target, TargetKind
+from zirah.report.common import llm_incomplete_text
 from zirah.scan import Scan
 from zirah.scoring import SECURITY_SEVERITY
 
@@ -88,6 +89,10 @@ def to_sarif(scan: Scan) -> dict[str, Any]:
             "target": result.target.model_dump(mode="json", exclude_none=True),
         },
     }
+    if result.llm is not None:
+        run["properties"]["llm"] = result.llm.model_dump(mode="json", exclude_none=True)
+        if incomplete := llm_incomplete_text(result):
+            run["properties"]["llmReview"] = incomplete
     if artifact is not None:
         run["artifacts"] = [{"location": {"uri": artifact}}]
     return {"$schema": SARIF_SCHEMA, "version": SARIF_VERSION, "runs": [run]}
