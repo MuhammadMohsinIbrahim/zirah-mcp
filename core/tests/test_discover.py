@@ -435,8 +435,7 @@ def test_two_claude_configs_with_different_servers(tmp_path: Path) -> None:
     assert warning.endswith("Not the same in every file: current, leftover")
 
     run = session_report.plain_text(scan_all(result.servers), width=200)
-    assert "(Windows package" in run  # the client column wraps before the package name
-    assert f"{FAMILY})" in run
+    assert f"Windows package {FAMILY}" in run
     assert "standard install" in run
 
 
@@ -690,3 +689,49 @@ def test_managed_paths_are_the_documented_ones() -> None:
         "/etc/claude-code/managed-mcp.json",
     ):
         assert f'Path("{path}")' in source
+
+
+@pytest.mark.parametrize("width", [60, 80, 100])
+def test_scan_all_never_breaks_a_client_name(tmp_path: Path, width: int) -> None:
+    family = "AnthropicPBC.Claude_fnn82j28hfe8t"  # the longest known package name
+    package = tmp_path / "AppData/Local/Packages" / family / "LocalCache/Roaming/Claude"
+    put_servers(package / "claude_desktop_config.json", "files")
+    put_servers(tmp_path / ".cursor/mcp.json", "linear")
+    put_servers(tmp_path / "AppData/Roaming/devin/mcp_config.json", "weather")
+    result = discover(home=tmp_path, platform="windows", env={})
+    run = session_report.plain_text(scan_all(result.servers), width=width)
+    lines = [line.strip() for line in run.splitlines()]
+    assert "Grok Build (formerly Cursor)" in lines
+    assert "Devin Desktop (formerly Windsurf)" in lines
+    assert f"Claude Desktop (Windows package {family})" in " ".join(lines)
+    for server in ("files", "linear", "weather"):
+        assert any(server in line and "skipped" in line for line in lines)
+
+
+def test_scan_all_shows_each_client_once(tmp_path: Path) -> None:
+    """User files are read before project files, so one client's servers are not in a row."""
+    home, project = tmp_path / "home", tmp_path / "project"
+    put_servers(home / ".claude.json", "code-user")
+    put_servers(home / ".cursor/mcp.json", "grok-user")
+    put_servers(home / ".config/devin/mcp_config.json", "devin-user")
+    put_servers(project / ".mcp.json", "code-project")
+    put_servers(project / ".cursor/mcp.json", "grok-project")
+    result = discover(home=home, cwd=project, platform="linux", env={})
+    order = ["claude-code", "cursor", "windsurf", "claude-code", "cursor"]
+    assert [s.client for s in result.servers] == order
+
+    run = scan_all(result.servers)
+    assert [e.server.client for e in run.entries] == order  # JSON keeps the order of the files
+    text = session_report.plain_text(run)
+    shown_order = [
+        "Claude Code",
+        "code-user",
+        "code-project",
+        "Grok Build (formerly Cursor)",
+        "grok-user",
+        "grok-project",
+        "Devin Desktop (formerly Windsurf)",
+        "devin-user",
+    ]
+    lines = [line.strip("│ ").split("  ")[0].split(" │")[0] for line in text.splitlines()]
+    assert [line for line in lines if line in shown_order] == shown_order

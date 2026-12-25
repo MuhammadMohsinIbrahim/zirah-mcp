@@ -57,8 +57,9 @@ def audit_row() -> str:
     attacks = [case for case, (_, expected) in CASES.items() if expected != ("clean",)]
     found = len(attacks) - len(GAPS)
     return (
-        f"| Attack cases from the external test | {found} of {len(attacks)} audit attack cases, "
-        f"not real-world accuracy; {len(GAPS)} known gaps (listed above) |"
+        f"| Attack cases from an external audit | {found} of {len(attacks)} found. "
+        "This is not a measure of accuracy on real servers. We changed rules after we saw these "
+        f"attacks. The other {len(GAPS)} are in the list above. |"
     )
 
 

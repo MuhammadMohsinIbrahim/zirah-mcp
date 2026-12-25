@@ -136,7 +136,7 @@ with this model does not reliably catch these cases.
 |---|---|
 | Detection rules | 49 (D1 21, D2 14, D3 4, D4 10); 4 of them need the LLM judge |
 | Our own benign samples with a false positive | 0 of 13 (INFO notes, which cost no points: 1) |
-| Attack cases from the external test | 9 of 15 audit attack cases, not real-world accuracy; 6 known gaps (listed above) |
+| Attack cases from an external audit | 9 of 15 found. This is not a measure of accuracy on real servers. We changed rules after we saw these attacks. The other 6 are in the list above. |
 | Full test run for 0.1.1 | 1514 passed, 6 known gaps fail as expected, 100% line coverage |
 <!-- numbers end -->
 

@@ -42,6 +42,7 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 - Reports show the new names of two clients next to the old ones: Grok Build (formerly Cursor)
   and Devin Desktop (formerly Windsurf). The ids `cursor` and `windsurf` in JSON reports and
   approved lists stay the same.
+- `scan --all` shows each client once, as a heading above its servers. It was a table column.
 - The README says that Zirah on Windows does not see clients set up inside WSL, and that
   "9 of 15" counts audit attack cases, not real-world accuracy.
 
