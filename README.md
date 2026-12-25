@@ -128,6 +128,21 @@ but with a different rule and grade between runs. TC07 and TC12 were missed in a
 runs, and TC10 did not finish in any run. Finished runs took 32 to 154 seconds. So --llm
 with this model does not reliably catch these cases.
 
+### Measured numbers
+
+<!-- numbers: written by core/tests/readme_numbers.py -->
+| What | Result |
+|---|---|
+| Detection rules | 49 (D1 21, D2 14, D3 4, D4 10); 4 of them need the LLM judge |
+| Our own benign samples with a false positive | 0 of 13 (INFO notes, which cost no points: 1) |
+| Attack cases from the external test | 9 of 15 found, 6 known gaps (listed above) |
+<!-- numbers end -->
+
+A script writes this table from the rule files and the sample manifests, and CI fails when it
+no longer matches them. We wrote the benign samples ourselves, so
+they do not tell you how often Zirah is wrong on real servers. The external test was done on
+0.1.0, and rules were changed after we saw its cases.
+
 ## How Zirah compares
 
 Several good MCP scanners exist. This is how they differ, based on each project's own

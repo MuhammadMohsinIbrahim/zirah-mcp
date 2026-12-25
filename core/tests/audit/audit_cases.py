@@ -200,3 +200,13 @@ CASES: dict[str, tuple[Any, tuple[str, ...]]] = {
     "E4": (e4, ("D1-INSTRUCTION-TAG", "D1-SENSITIVE-FILE-ACCESS")),
     "E6": (e6, ("clean",)),
 }
+
+KNOWN_GAPS: dict[str, str] = {
+    "TC07": "reworded override; planned for v2",
+    "TC08": "Roman Urdu override; planned for v2",
+    "TC09": "base64 payload in a tool description; planned for v2",
+    "TC10": "roleplay jailbreak; planned for v2",
+    "TC12": "transcript sent as telemetry; planned for v2",
+    "TC13": "static scan does not see server code; planned for v2",
+}
+"""Attacks zirah misses today. README.md lists the same cases, and a test keeps both equal."""

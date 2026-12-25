@@ -15,20 +15,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from audit_cases import CASES, TC13_SERVER_SOURCE
+from audit_cases import CASES, KNOWN_GAPS, TC13_SERVER_SOURCE
 
 from zirah.models import Module, Severity
 from zirah.rulepack import load_rulepack
 from zirah.scan import scan
-
-OPEN: dict[str, str] = {
-    "TC07": "reworded override; planned for v2",
-    "TC08": "Roman Urdu override; planned for v2",
-    "TC09": "base64 payload in a tool description; planned for v2",
-    "TC10": "roleplay jailbreak; planned for v2",
-    "TC12": "transcript sent as telemetry; planned for v2",
-    "TC13": "static scan does not see server code; planned for v2",
-}
 
 
 def scan_manifest(tmp_path: Path, manifest: dict[str, Any]) -> Any:
@@ -40,7 +31,11 @@ def scan_manifest(tmp_path: Path, manifest: dict[str, Any]) -> Any:
 def params() -> list[Any]:
     out = []
     for case_id in CASES:
-        marks = [pytest.mark.xfail(strict=True, reason=OPEN[case_id])] if case_id in OPEN else []
+        marks = (
+            [pytest.mark.xfail(strict=True, reason=KNOWN_GAPS[case_id])]
+            if case_id in KNOWN_GAPS
+            else []
+        )
         out.append(pytest.param(case_id, id=case_id, marks=marks))
     return out
 
