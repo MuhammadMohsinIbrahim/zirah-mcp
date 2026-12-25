@@ -9,7 +9,7 @@ Severe findings. Do not use this server until they are fixed.
 | Findings | 9 at 4 locations: 3 critical, 5 high, 1 medium |
 | Rule pack | 2026.12.1 |
 | Engines | static |
-| Zirah | 0.1.0 |
+| Zirah | 0.1.1 |
 
 ### Critical
 

@@ -9,6 +9,12 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-25
+
+Fixes and clearer reports. Rule pack: 2026.12.1. Report schema: 0.3.
+
+If you use an `approved.yaml`, read the entry marked "Breaking" under Changed.
+
 ### Security
 
 - The LLM judge no longer sends secrets matched by zirah's D4 rules to the provider. Every
@@ -37,6 +43,7 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   test of 0.1.0, each kept as a strict expected-failure test.
 - README: a "Measured numbers" table with the rule count, false positives on our own benign
   samples and the external test results. A script writes it and CI checks it.
+- Tests: every rule pattern is tested on its own, and a new pattern without an example fails.
 - Tests for 19 cases from an external test of 0.1.0 (`core/tests/audit/`).
 - README: a "What `zirah discover` reads" section listing every config file per client.
 
@@ -92,7 +99,6 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 - Data contract schema 0.3: a finding can carry a `chain` with its source, directive and
   sink. JSON and SARIF (result properties) include it, and the terminal and markdown
   reports show it under the finding.
-
 - `.env.example` says to set the variables in your environment; Zirah does not read a
   `.env` file.
 - SPEC.md: 0.1.0 has shipped, the v0.1 coverage floor is 95%, and the CI checklist marks
@@ -141,5 +147,6 @@ First release, v0.1: the offline CLI core.
 
 Rule pack: 2026.10.1.
 
-[Unreleased]: https://github.com/MuhammadMohsinIbrahim/zirah-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/MuhammadMohsinIbrahim/zirah-mcp/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/MuhammadMohsinIbrahim/zirah-mcp/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/MuhammadMohsinIbrahim/zirah-mcp/releases/tag/v0.1.0
