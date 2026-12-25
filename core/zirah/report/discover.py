@@ -60,8 +60,9 @@ def render(discovery: Discovery) -> RenderableType:
         if servers:
             parts.append(_table(name, servers, discovery.approved_list is not None))
 
-    for warning in discovery.warnings:
-        parts.append(Text(f"Warning: {escape_text(warning)}", style="yellow"))
+    parts.extend(
+        Text(f"Warning: {escape_text(warning)}", style="yellow") for warning in discovery.warnings
+    )
     return Group(*parts)
 
 

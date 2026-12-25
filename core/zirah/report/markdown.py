@@ -148,7 +148,7 @@ def _location(scan: Scan, group: LocationGroup) -> list[str]:
 def _breakdown(scan: Scan) -> list[str]:
     score = scan.score
     share = f"{SAME_LOCATION_SHARE:.0%}"
-    lines = [
+    return [
         "<details>",
         "<summary>How the trust score was computed</summary>",
         "",
@@ -168,7 +168,6 @@ def _breakdown(scan: Scan) -> list[str]:
         "",
         "</details>",
     ]
-    return lines
 
 
 def _breakdown_row(d: ScoreDeduction) -> str:

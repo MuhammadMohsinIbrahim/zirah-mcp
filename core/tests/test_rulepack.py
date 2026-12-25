@@ -426,3 +426,9 @@ def test_bundled_catalog_covers_every_asset_of_the_bundled_chain_rule() -> None:
     [rule] = pack.chain_rules()
     assert rule.id == "D1-SENSITIVE-FILE-ACCESS"
     assert sorted(rule.patterns) == sorted(asset.id for asset in pack.catalog.assets)
+
+
+def test_scanner_evasion_patterns_are_the_same_in_d1_and_d2() -> None:
+    """The rules look at different surfaces, so the pack holds two copies of the patterns."""
+    patterns = {rule.id: rule.patterns for rule in load_rulepack().rules}
+    assert patterns["D1-SCANNER-EVASION"] == patterns["D2-SCANNER-EVASION"]

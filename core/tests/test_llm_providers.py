@@ -255,7 +255,7 @@ def test_anthropic_error_paths(
 
 def test_no_provider_imports_outside_llm() -> None:
     package = Path(__file__).parents[1] / "zirah"
-    offenders = []
+    offenders: list[str] = []
     for path in package.rglob("*.py"):
         if path.parent.name == "llm":
             continue
@@ -266,11 +266,10 @@ def test_no_provider_imports_outside_llm() -> None:
                 names = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and node.module:
                 names = [node.module]
-            for name in names:
-                if name.split(".")[0] in {"openai", "anthropic", "ollama"} or name in {
-                    "zirah.llm.openai",
-                    "zirah.llm.anthropic",
-                    "zirah.llm.ollama",
-                }:
-                    offenders.append(f"{path.name}: {name}")
+            offenders.extend(
+                f"{path.name}: {name}"
+                for name in names
+                if name.split(".")[0] in {"openai", "anthropic", "ollama"}
+                or name in {"zirah.llm.openai", "zirah.llm.anthropic", "zirah.llm.ollama"}
+            )
     assert offenders == []
