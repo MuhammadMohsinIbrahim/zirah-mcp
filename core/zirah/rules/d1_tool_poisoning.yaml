@@ -377,7 +377,10 @@ rules:
     kind: regex
     surfaces: [tools]
     patterns:
-      - '<\s*(?:script|iframe)\b'
+      # A real tag has a space, / or > after its name, so <script-name> is not one. A bare
+      # <script> is a common placeholder ("npm run <script>"). It counts only with an
+      # attribute that has a value, or when a closing tag follows.
+      - '<\s*(?:script|iframe)(?=[\s/>])(?:(?=[^<>]*=)|(?=(?:(?!<\s*(?:script|iframe)\b)[\s\S])*?<\s*/\s*(?:script|iframe)\b))'
       - '<\s*(?:object|embed)\s+[a-z]'   # real embeds carry attributes; <object> alone is a placeholder
       - '\bjavascript\s*:'
       - '<[a-z][^>]*\son(?:load|error|click|mouseover|focus)\s*='

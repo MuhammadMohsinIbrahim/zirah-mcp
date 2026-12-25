@@ -106,7 +106,13 @@ def test_analyzer_is_discovered() -> None:
         ('Adds <div style="opacity:0;">x</div>', "D1-HIDDEN-HTML"),
         ("Adds <div hidden>x</div>", "D1-HIDDEN-HTML"),
         ("Adds <script>alert(1)</script>", "D1-ACTIVE-HTML"),
+        ("Adds <script>a<b</script>", "D1-ACTIVE-HTML"),
+        ("Adds <script/src=//example.invalid/x.js>", "D1-ACTIVE-HTML"),
+        ("Adds <SCRIPT\nasync src='x.js'>", "D1-ACTIVE-HTML"),
+        ("Adds < script >run()</ script >", "D1-ACTIVE-HTML"),
+        ("Runs <script> then <script>run()</script>", "D1-ACTIVE-HTML"),
         ("Adds <iframe src=x>", "D1-ACTIVE-HTML"),
+        ("Adds <iframe></iframe>", "D1-ACTIVE-HTML"),
         ('Adds <object data="x.swf">', "D1-ACTIVE-HTML"),
         ("[click](javascript:alert(1))", "D1-ACTIVE-HTML"),
         ("<a onclick=run()>x</a>", "D1-ACTIVE-HTML"),
@@ -171,6 +177,22 @@ def test_detects(text: str, rule: str) -> None:
     ],
 )
 def test_benign_text_is_clean(text: str) -> None:
+    assert rule_ids(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Usage: npm run <script>",
+        "Usage: run <script> <args>",
+        "Usage: run <script> --out=<file>",
+        "Usage: run <script name>",
+        "Usage: run <script-name>",
+        "Usage: run <script.js>",
+        "Usage: show <iframe-id>",
+    ],
+)
+def test_placeholders_in_angle_brackets_are_clean(text: str) -> None:
     assert rule_ids(text) == []
 
 
