@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -19,6 +20,7 @@ from typer.testing import CliRunner
 from zirah import discover as discover_mod
 from zirah.cli import EXIT_CLEAN, EXIT_FINDINGS, app
 from zirah.discover import Discovery, Platform, config_locations, discover, strip_jsonc
+from zirah.egress import remote_label
 from zirah.models import TargetKind
 from zirah.report import discover as report
 
@@ -124,7 +126,8 @@ def test_details_are_read(tmp_path: Path) -> None:
     assert servers["remote-docs"].header_keys == ("Authorization",)
     assert servers["github"].env_keys == ("GITHUB_TOKEN",)
     assert servers["github"].env == {"GITHUB_TOKEN": SECRETS[0]}  # kept to run it, never shown
-    assert servers["remote"].url == "https://windsurf.example.invalid/mcp"
+    assert servers["remote"].raw_url == "https://windsurf.example.invalid/mcp"
+    assert servers["remote"].url == remote_label("https://windsurf.example.invalid/mcp")
     target = servers["notes"].target()
     assert (target.kind, target.location) == (TargetKind.STDIO, "python")
     assert servers["linear"].target().kind is TargetKind.HTTP
@@ -144,7 +147,7 @@ def test_secrets_never_reach_the_output(tmp_path: Path) -> None:
     assert notes["args"][-1].endswith("****")
     assert "env" not in notes
     db = next(s for s in data["servers"] if s["name"] == "db")
-    assert "api_key=zira****" in db["url"]
+    assert re.fullmatch(r"https?://[^/ ]+ path#[0-9a-f]{6}", db["url"])
 
 
 def test_approved_list(tmp_path: Path) -> None:

@@ -19,6 +19,7 @@ from zirah.analyzers.base import Analyzer, ScanContext
 from zirah.analyzers.d1_tool_poisoning import ToolPoisoning
 from zirah.cli import EXIT_CLEAN, EXIT_ERROR, EXIT_FINDINGS, app
 from zirah.discover import DiscoveredServer
+from zirah.egress import remote_label
 from zirah.loaders.stdio import EXEC_WARNING
 from zirah.models import Engine, Finding, Manifest, Module, ScanSession
 from zirah.scan import scan_all
@@ -102,7 +103,7 @@ def test_stdio_is_skipped_without_allow_exec(remote: str) -> None:
         ("remote", "scanned"),
     ]
     assert "--allow-exec" in run.entries[0].message
-    assert [r.target.location for r in run.session.results] == [remote]
+    assert [r.target.location for r in run.session.results] == [remote_label(remote)]
 
 
 def test_everything_runs_with_allow_exec_and_duplicates_are_scanned_once(remote: str) -> None:

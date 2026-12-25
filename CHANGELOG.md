@@ -16,15 +16,23 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   replaced with `[REDACTED:<type>]`, and if redaction fails, nothing is sent. Secrets in
   formats the D4 rules do not recognize are not redacted. MCP config environment values and
   headers were never sent and still are not.
+- The path, query, user name and password of a remote server's URL no longer appear in
+  reports, `discover` output or error messages. The server is shown as its host and a short
+  hash, for example `https://mcp.example.com path#1f0c9a`. 0.1.0 only redacted secrets in
+  formats the D4 rules know.
 
 ### Added
 
+- A notice on stderr before the first request to each destination. It names the destination,
+  what is sent and what selected it, so a provider set only through `ZIRAH_LLM` is visible.
+- `--llm-timeout` and `ZIRAH_LLM_TIMEOUT` set how long to wait for each LLM answer, from 1 to
+  1800 seconds.
 - PRIVACY.md: Zirah collects no data, has no telemetry and has no upload path for reports.
   With `--llm`, scanned manifest text goes only to the provider you choose, and the
   `ZIRAH_LLM` environment variable can select a cloud provider when `--llm` is not given.
 - SECURITY.md: a "Security principles" section (P1 secret values are never sent to a third
   party, P2 auth checks are passive and look only at metadata, P3 no data leaves the machine
-  without a visible notice), with the status of P3.
+  without a visible notice).
 - README: a "What v0.1 does not catch" section that lists the known gaps from an external
   test of 0.1.0, each kept as a strict expected-failure test.
 - Tests for 19 cases from an external test of 0.1.0 (`core/tests/audit/`).
@@ -32,6 +40,12 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ### Fixed
 
+- A scan whose LLM review did not finish listed `llm` in `engines_used` like a finished one.
+  Now `llm.status` and `llm.reason` record it, `engines_used` leaves `llm` out, and every
+  report says "LLM review incomplete". The exit code is still 2. The reasons are `timeout`,
+  `connection`, `http_error`, `invalid_reply`, `redaction_failed` and `internal_error`.
+- PRIVACY.md said that a remote scan sends no credentials. A user name and password written
+  into a server URL are sent to that server, and the text now says so.
 - README quickstart and CONTRIBUTING: `cd zirah-mcp` after cloning (the repository was
   renamed).
 - `D1-SENSITIVE-FILE-ACCESS` finds a credential path even when no read verb comes before
@@ -47,6 +61,11 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ### Changed
 
+- The default LLM time limit for Ollama is 300 seconds instead of 60. It stays 60 for OpenAI
+  and Anthropic.
+- Breaking: an `approved.yaml` entry copied from 0.1.0 output with a redacted secret in its
+  `url` (`****`) no longer matches. Use the full URL from the client config, or the short form
+  that `discover` now shows.
 - `D1-SENSITIVE-FILE-ACCESS` starts from the data instead of a verb list, so its level can
   now be INFO, LOW, HIGH or CRITICAL (0.1.0 always reported critical with medium
   confidence). The level comes from three signals: the text names a credential file or

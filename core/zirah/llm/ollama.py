@@ -1,4 +1,5 @@
-"""Ollama: a local model server. No API key; nothing leaves the machine."""
+"""Ollama: a local model server. No API key. Nothing leaves the machine unless ``OLLAMA_HOST``
+points to another one."""
 
 from __future__ import annotations
 
@@ -8,7 +9,6 @@ from urllib.parse import urlsplit
 import httpx
 
 from zirah.llm.base import (
-    DEFAULT_TIMEOUT_S,
     MAX_OUTPUT_TOKENS,
     TEMPERATURE,
     LlmClient,
@@ -19,6 +19,8 @@ from zirah.models import LlmProvider
 
 DEFAULT_HOST: Final = "http://localhost:11434"
 DEFAULT_MODEL: Final = "llama3.1:8b"
+OLLAMA_TIMEOUT_S: Final = 300.0
+"""Default wait per request. A local model without a GPU often needs minutes, not seconds."""
 
 
 class OllamaClient(LlmClient):
@@ -29,7 +31,7 @@ class OllamaClient(LlmClient):
         model: str = DEFAULT_MODEL,
         *,
         host: str = DEFAULT_HOST,
-        timeout: float = DEFAULT_TIMEOUT_S,
+        timeout: float = OLLAMA_TIMEOUT_S,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         super().__init__(model, timeout=timeout, transport=transport)

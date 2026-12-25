@@ -454,7 +454,7 @@ def test_errors_and_cli_output_never_show_a_secret(
 ) -> None:
     recorder = Recorder(failing(kind, name))
     client = make_client(name, recorder)
-    monkeypatch.setattr("zirah.cli.resolve", lambda spec: client)
+    monkeypatch.setattr("zirah.cli.resolve", lambda spec, timeout: client)
     result = CliRunner().invoke(
         app, ["scan", str(canary_manifest(tmp_path)), "--llm", name, "--format", output_format]
     )

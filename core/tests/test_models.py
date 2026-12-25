@@ -18,6 +18,8 @@ from zirah.models import (
     Grade,
     LlmInfo,
     LlmProvider,
+    LlmReason,
+    LlmStatus,
     Manifest,
     Module,
     Owasp,
@@ -406,7 +408,7 @@ def test_scan_result_rejects_unknown_schema_version() -> None:
 
 
 def test_scan_result_records_llm() -> None:
-    llm = LlmInfo(provider=LlmProvider.OLLAMA, model="llama3.1:8b")
+    llm = LlmInfo(provider=LlmProvider.OLLAMA, model="llama3.1:8b", status=LlmStatus.COMPLETE)
     result = make_result(
         findings=(make_finding(engine=Engine.LLM),),
         engines_used=(Engine.LLM, Engine.STATIC),
@@ -421,9 +423,33 @@ def test_scan_result_requires_llm_info_when_llm_engine_ran() -> None:
         make_result(engines_used=(Engine.STATIC, Engine.LLM))
 
 
-def test_scan_result_rejects_llm_info_without_llm_engine() -> None:
-    with pytest.raises(ValidationError, match="llm engine is not in engines_used"):
-        make_result(llm=LlmInfo(provider=LlmProvider.OPENAI, model="gpt-x"))
+INCOMPLETE = LlmInfo(
+    provider=LlmProvider.OPENAI,
+    model="gpt-x",
+    status=LlmStatus.INCOMPLETE,
+    reason=LlmReason.TIMEOUT,
+)
+
+
+def test_an_incomplete_llm_review_is_recorded_without_the_llm_engine() -> None:
+    result = make_result(llm=INCOMPLETE)
+    assert result.engines_used == (Engine.STATIC,)
+    assert ScanResult.model_validate_json(result.model_dump_json()) == result
+
+
+def test_llm_status_and_engines_used_must_agree() -> None:
+    with pytest.raises(ValidationError, match="exactly when the LLM review is complete"):
+        make_result(llm=INCOMPLETE, engines_used=(Engine.STATIC, Engine.LLM))
+    complete = LlmInfo(provider=LlmProvider.OPENAI, model="gpt-x", status=LlmStatus.COMPLETE)
+    with pytest.raises(ValidationError, match="exactly when the LLM review is complete"):
+        make_result(llm=complete)
+
+
+def test_llm_info_needs_a_status_and_a_matching_reason() -> None:
+    base = {"provider": "openai", "model": "gpt-x"}
+    for extra in ({}, {"status": "incomplete"}, {"status": "complete", "reason": "timeout"}):
+        with pytest.raises(ValidationError):
+            LlmInfo.model_validate({**base, **extra})
 
 
 def test_scan_result_rejects_findings_from_unlisted_engine() -> None:
@@ -443,7 +469,7 @@ def test_scan_result_requires_at_least_one_engine() -> None:
 
 @pytest.mark.parametrize("field", ["provider", "model"])
 def test_llm_info_rejects_empty_values(field: str) -> None:
-    fields = {"provider": "anthropic", "model": "claude-x", field: ""}
+    fields = {"provider": "anthropic", "model": "claude-x", "status": "complete", field: ""}
     with pytest.raises(ValidationError):
         LlmInfo.model_validate(fields)
 

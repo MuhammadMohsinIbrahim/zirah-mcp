@@ -21,7 +21,6 @@ from zirah.llm.anthropic import (
 from zirah.llm.anthropic import DEFAULT_MODEL as ANTHROPIC_DEFAULT
 from zirah.llm.openai import DEFAULT_MODEL as OPENAI_DEFAULT
 from zirah.llm.openai import SCHEMA_NAME, OpenAIClient
-from zirah.models import LlmInfo, LlmProvider
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -68,9 +67,7 @@ def anthropic_reply(*blocks: dict[str, Any], stop_reason: str = "end_turn") -> h
 def test_resolve_reads_keys_only_from_env() -> None:
     client = resolve("openai", env={"OPENAI_API_KEY": KEY})
     assert isinstance(client, OpenAIClient)
-    assert client.info == LlmInfo(
-        provider=LlmProvider.OPENAI, model=OPENAI_DEFAULT, temperature=0.0
-    )
+    assert (client.model, client.temperature) == (OPENAI_DEFAULT, 0.0)
     client = resolve("anthropic:claude-sonnet-5", env={"ANTHROPIC_API_KEY": KEY})
     assert isinstance(client, AnthropicClient)
     assert client.model == "claude-sonnet-5"

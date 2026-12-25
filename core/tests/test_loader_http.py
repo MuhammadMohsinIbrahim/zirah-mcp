@@ -290,7 +290,7 @@ def test_sse_without_a_stream(serve: Any) -> None:
 
 def test_redirects_are_not_followed(serve: Any) -> None:
     server = serve("redirect")
-    with pytest.raises(LoaderError, match=r"redirected to http://127\.0\.0\.1:1/elsewhere"):
+    with pytest.raises(LoaderError, match=r"redirected to http://127\.0\.0\.1:1 path#"):
         load_http(server.url)
 
 

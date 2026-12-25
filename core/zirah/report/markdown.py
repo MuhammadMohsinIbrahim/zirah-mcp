@@ -15,6 +15,7 @@ import re
 from zirah.models import ScoreDeduction, Severity
 from zirah.report.common import (
     GRADE_MEANING,
+    LLM_INCOMPLETE,
     SAME_TEXT,
     LocationGroup,
     cap_explanation,
@@ -23,6 +24,7 @@ from zirah.report.common import (
     display_snippet,
     escape_text,
     group_by_location,
+    llm_incomplete_text,
     one_line,
     score_formula,
     score_text,
@@ -60,9 +62,12 @@ def _span(escaped: str) -> str:
 def render(scan: Scan) -> str:
     lines: list[str] = []
     result = scan.result
+    incomplete = llm_incomplete_text(result)
+    heading = f"## Zirah scan: grade {result.grade}, trust score {score_text(result)}"
+    lines += [heading + (f", {LLM_INCOMPLETE}" if incomplete else ""), ""]
+    if incomplete:
+        lines += [f"> **Warning:** {incomplete}", ""]
     lines += [
-        f"## Zirah scan: grade {result.grade}, trust score {score_text(result)}",
-        "",
         GRADE_MEANING[result.grade] if result.findings else "No findings.",
         "",
     ]

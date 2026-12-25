@@ -12,7 +12,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from zirah.analyzers.common import TARGET_PREFIX
-from zirah.models import Finding, Grade, Manifest, ScanResult, Severity, Target
+from zirah.models import (
+    Finding,
+    Grade,
+    LlmReason,
+    Manifest,
+    ScanResult,
+    Severity,
+    Target,
+    TargetKind,
+)
 from zirah.scoring import MAX_SCORE, Score, finding_weight
 
 BACKSLASH = chr(92)
@@ -41,6 +50,17 @@ GRADE_MEANING: dict[Grade, str] = {
     Grade.C: "Notable findings. Fix or accept them before use.",
     Grade.D: "Serious findings. Avoid this server until they are fixed.",
     Grade.F: "Severe findings. Do not use this server until they are fixed.",
+}
+
+LLM_INCOMPLETE = "LLM review incomplete"
+
+LLM_REASON: dict[LlmReason, str] = {
+    LlmReason.TIMEOUT: "the model did not answer in time",
+    LlmReason.CONNECTION: "the provider could not be reached",
+    LlmReason.HTTP_ERROR: "the provider answered with an HTTP error",
+    LlmReason.INVALID_REPLY: "the reply was not usable",
+    LlmReason.REDACTION_FAILED: "secrets could not be redacted, so nothing was sent",
+    LlmReason.INTERNAL_ERROR: "the review stopped on an internal error",
 }
 
 _HIDDEN_CATEGORIES = {"Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp"}
@@ -200,6 +220,17 @@ def score_text(result: ScanResult) -> str:
     return text
 
 
+def llm_incomplete_text(result: ScanResult) -> str | None:
+    """Why the LLM review did not finish and what that means for the grade, or ``None`` when
+    it finished or was not asked for."""
+    if result.llm is None or result.llm.reason is None:
+        return None
+    return (
+        f"{LLM_INCOMPLETE}: {LLM_REASON[result.llm.reason]}. "
+        "The grade covers the static rules only."
+    )
+
+
 def chain_text(finding: Finding) -> str | None:
     """The finding's evidence chain on one line, escaped for display, or ``None`` when the
     finding has none, e.g. ``source: SSH private key; directive: timing; sink: none``."""
@@ -238,7 +269,9 @@ def score_formula(score: Score) -> str:
 
 
 def target_label(target: Target) -> str:
-    """The target as one line: the file, URL or command, then its arguments (quoted when they
-    hold spaces). Secrets were already redacted when the result was built."""
+    """The target as one line: the file, server label or command, then its arguments (quoted
+    when they hold spaces). Secrets were already redacted when the result was built."""
+    if target.kind is TargetKind.HTTP:
+        return target.location
     parts = [target.location, *target.args]
     return " ".join(f'"{part}"' if not part or " " in part else part for part in parts)

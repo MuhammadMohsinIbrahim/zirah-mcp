@@ -117,7 +117,8 @@ Finding     { id, module (D1..D14), rule_id, severity, confidence, owasp[1..],
 ScanResult  { schema_version, target, manifest_sha256, zirah_version, rulepack_version,
               findings[], trust_score (0–100, 100 = no findings above INFO), grade (A–F),
               started_at, finished_at, engines_used[],
-              llm {provider, model, prompt_sha256, temperature} | null,
+              llm {provider, model, prompt_sha256, temperature,
+                   status (complete|incomplete), reason | null} | null,
               score_breakdown {deductions[], total_points, deducted_points,
                                uncapped_score, cap} | null,
               signature }                                  (schema_version "0.3")
@@ -126,6 +127,10 @@ ScanSession { results[] }                                   (v0.1, for scan --al
 **Trust score:** 0–100, where 100 means no findings above INFO. INFO findings are notes: they are listed and cost no points. Grades: **A ≥ 90, B ≥ 75, C ≥ 60, D ≥ 40, F < 40**. Thresholds and weights are defined in `scoring.py` only.
 
 **Evidence chain:** `D1-SENSITIVE-FILE-ACCESS` starts from the data, not from a verb. Its `chain` records the asset named in the text (source, from `rules/assets.yaml`), the markers that tell the model to act (directive) and the places the data could go (sink). Source only gives the asset's level (INFO or LOW), two signals give HIGH, all three give CRITICAL.
+
+**LLM review:** `llm` is set when a review was tried. `engines_used` lists `llm` only when the review finished. An incomplete review has one of these reasons: `timeout`, `connection`, `http_error`, `invalid_reply`, `redaction_failed`, `internal_error`.
+
+**Remote targets:** the location of an http target is `scheme://host[:port]` and a short hash of its path and query, such as `https://mcp.example.com path#1f0c9a`.
 
 **Added in v0.3 with `attest.py`** (not before): `key_id` and `attestation_level: self | registry`. The LLM prompt hash and temperature are already recorded in `llm` since v0.1 (temperature is 0, or `null` for models that accept no sampling parameters).
 

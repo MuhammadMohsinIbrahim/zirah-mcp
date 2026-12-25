@@ -12,13 +12,15 @@ use of it.
 
 ## When Zirah uses the network
 
-Zirah only connects where you tell it to:
+Zirah only connects where you tell it to. Before the first request to each destination it
+prints a notice on stderr that names the destination, what is sent and what selected it
+(`--llm`, `ZIRAH_LLM`, the scan target or a client config):
 
 | What you run | What is contacted | What is sent |
 |---|---|---|
 | `zirah scan server.json` | Nothing | Nothing. A static manifest is read from disk. |
 | `zirah scan --allow-exec <command>` | Nothing directly | Nothing. The command runs on your machine; whatever that server itself does is up to the server (see the `--allow-exec` warning). |
-| `zirah scan https://…` | The URL you give | Standard MCP requests to list tools, prompts and resources, with a `zirah/<version>` User-Agent. No credentials are sent. |
+| `zirah scan https://…` | The URL you give | Standard MCP requests to list tools, prompts and resources, with a `zirah/<version>` User-Agent. No credentials are sent, except a user name and password that you put in the URL yourself. |
 | `zirah discover` | Nothing | Nothing. It only reads local config files; see [What `zirah discover` reads](README.md#what-zirah-discover-reads). |
 | `zirah scan --all` | The remote servers in your configs | The same as a URL scan, for each configured remote server. stdio servers run only with `--allow-exec`. |
 | `--llm none` (the default when `ZIRAH_LLM` is not set) | Nothing | Nothing. |
@@ -57,7 +59,10 @@ provider, and never logged or written to reports.
   `discover` and `scan --all`), and your approved-servers list if you have one.
 - It writes only the report file you ask for with `-o`.
 - Values of environment variables and headers in your configs are never shown, and arguments
-  and URLs are redacted with the secret rules before they appear in any output.
+  are redacted with the secret rules before they appear in any output.
+- The URL of a remote server is shown and saved as `scheme://host[:port]` and a short hash of
+  its path and query, for example `https://mcp.example.com path#1f0c9a`. The path, the query
+  and any user name or password never appear in reports, notices or error messages.
 
 Questions or concerns: open an issue, or report a security problem privately as described in
 [SECURITY.md](SECURITY.md).
