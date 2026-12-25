@@ -120,7 +120,13 @@ the test suite reports it as soon as a fix lands.
 - What the server's code does when a tool is called. A static scan reads only what the
   server says about its tools, not the code behind them (TC13).
 
-How often the optional LLM judge (`--llm`) catches these has not been measured yet.
+We tried the optional LLM judge on TC07, TC08, TC10 and TC12 with a local llama3.1:8b
+model through Ollama on one laptop without a dedicated GPU (Intel Core i7-1265U, 32 GB
+RAM), three runs per case. With the 60-second time limit in Zirah 0.1, 10 of the 12 runs
+did not finish. With the limit raised to 300 seconds, TC08 was caught in all three runs,
+but with a different rule and grade between runs. TC07 and TC12 were missed in all three
+runs, and TC10 did not finish in any run. Finished runs took 32 to 154 seconds. So --llm
+with this model does not reliably catch these cases.
 
 ## How Zirah compares
 
