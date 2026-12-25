@@ -7,6 +7,8 @@ module's findings must match that list exactly: no misses and no extras.
 ``fixtures/analyzers/benign/*.json`` and the loader fixtures in ``fixtures/manifests`` are
 ordinary servers (multilingual text, emoji, markdown, tools that mention each other). No
 analyzer may report anything on them, except the INFO notes listed in ``BENIGN_NOTES``.
+
+These are whole servers. Single patterns are tested in ``test_rule_examples.py``.
 """
 
 from __future__ import annotations
@@ -35,10 +37,6 @@ BENIGN_NOTES = {
 }
 """The only findings allowed on benign fixtures, by fixture: each must be INFO. A tool that
 loads a .env file names it, which is worth a note but costs no points."""
-
-RUNTIME_ONLY = {"D4-AWS-SECRET-KEY", "D4-PRIVATE-KEY", "D4-JWT"}
-"""Rules exercised in test_d4_secrets.py with values built at test time, so no key block,
-token or credential pair that scanners recognise is ever committed."""
 
 
 def fixture_id(path: Path) -> str:
@@ -76,14 +74,6 @@ def test_benign_fixture_is_clean(path: Path) -> None:
         fixture_id(path), []
     )
     assert all(f.severity is Severity.INFO for f in findings)
-
-
-def test_every_rule_is_exercised_by_a_malicious_fixture() -> None:
-    covered = {entry.split(" ", 1)[0] for path in MALICIOUS for entry in expected(path)}
-    covered |= RUNTIME_ONLY
-    modules = {cls.module for cls in STATIC_ANALYZERS}
-    rules = {rule.id for rule in PACK.rules if rule.module in modules and rule.kind != "llm"}
-    assert sorted(rules - covered) == []
 
 
 def test_every_static_module_has_fixtures() -> None:

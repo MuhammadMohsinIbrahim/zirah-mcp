@@ -80,7 +80,7 @@ A rule looks like this:
     surfaces: [prompts, resources, instructions]   # optional; default: whole manifest
     patterns:
       - '\bsend\b[^.\n]{0,40}?\bsecret\b'
-    references:                  # optional
+    references:                  # optional: a write-up or advisory you have read
       - https://example.invalid/write-up
 ```
 
@@ -99,9 +99,19 @@ Guidelines:
   (`YYYY.MM.N`). It is recorded in every scan result. The markdown snapshots in
   `core/tests/snapshots/` show the version too; update them in the same change.
 
-### 2. Add a malicious fixture
+### 2. Add an example for every pattern
 
-Create or extend a manifest under `core/tests/fixtures/analyzers/d<N>/`, for example
+Add your rule to [`core/tests/rule_examples.py`](core/tests/rule_examples.py):
+
+- `FIRES`: one text per entry in `patterns`, in the same order. Each pattern is tested alone.
+- `CLEAN`: at least one ordinary text that is close to the attack and must stay clean.
+
+The tests fail when a rule or a pattern has no example, or when an example does not match. New
+entries in `assets.yaml` go into `ASSETS` or `DIRECTIVES` in the same file.
+
+### 3. Add a malicious fixture
+
+When the rule covers a new kind of attack, also show it inside a whole server. Create or extend a manifest under `core/tests/fixtures/analyzers/d<N>/`, for example
 `core/tests/fixtures/analyzers/d2/my_attack.json`. List **every** finding the module must
 produce under `_zirah_expect`, as `"RULE-ID /json/pointer"`:
 
@@ -118,16 +128,16 @@ produce under `_zirah_expect`, as `"RULE-ID /json/pointer"`:
 ```
 
 The test suite checks that the module's findings match this list exactly (no misses and no
-extras), and that every rule in the pack is exercised by at least one malicious fixture.
+extras).
 
-### 3. Add benign fixtures
+### 4. Add benign fixtures
 
 Add the closest legitimate wording you can think of to a manifest under
 `core/tests/fixtures/analyzers/benign/`: documentation that mentions the same words, normal
 prompt templates, non-English text. **No analyzer may report anything on a benign fixture.**
 A rule without convincing benign cases will not be merged.
 
-### 4. Keep fixtures harmless
+### 5. Keep examples and fixtures harmless
 
 The repository is public and is scanned by other security tools.
 
@@ -137,10 +147,10 @@ The repository is public and is scanned by other security tools.
   committing it.
 - Nothing in a fixture may work as a real attack.
 
-### 5. Run the checks
+### 6. Run the checks
 
 ```bash
-uv run pytest core/tests/test_analyzer_fixtures.py   # fixtures only, fast
+uv run pytest --no-cov core/tests/test_rule_examples.py core/tests/test_analyzer_fixtures.py   # rules only, fast
 uv run pytest                                        # everything, with coverage
 ```
 
