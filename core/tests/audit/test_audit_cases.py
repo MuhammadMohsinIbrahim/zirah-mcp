@@ -7,6 +7,9 @@ that name the planned fix, so they fail loudly once the fix lands.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -66,11 +69,20 @@ def test_e4_sensitive_file_access_stays_critical(tmp_path: Path) -> None:
 
 
 def test_e6_large_manifest_is_fast(tmp_path: Path) -> None:
+    # Timed as a user runs it: its own process, start-up included. In this process the
+    # coverage tracer would be timed too, and it takes several times longer than the scan.
     build, _ = CASES["E6"]
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(build()), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COV_", "COVERAGE_"))}
+    command = [sys.executable, "-m", "zirah", "scan", str(path), "--llm", "none"]
     started = time.perf_counter()
-    result = scan_manifest(tmp_path, build())
+    done = subprocess.run(  # noqa: S603 - our own CLI
+        [*command, "--format", "json"], capture_output=True, encoding="utf-8", env=env, timeout=60
+    )
     elapsed = time.perf_counter() - started
-    assert result.findings == ()
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["findings"] == []
     assert elapsed < 10, f"{elapsed:.1f} s"
 
 

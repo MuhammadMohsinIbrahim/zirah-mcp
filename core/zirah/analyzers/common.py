@@ -240,15 +240,16 @@ class RuleAnalyzer(Analyzer):
     match_nfkc: ClassVar[bool] = False
 
     def match_rules(self, manifest: Manifest, ctx: ScanContext) -> list[Finding]:
-        rules = ctx.rules.for_module(self.module)
+        # Patterns are read once here: pydantic private attributes are slow to look up.
+        rules = [(rule, rule.pattern) for rule in ctx.rules.for_module(self.module)]
         secret_rules = ctx.rules.for_module(Module.D4)
         findings: list[Finding] = []
         for field in iter_text(manifest, ctx.target):
             norm = normalize(field.text) if self.match_nfkc else None
-            for rule in rules:
+            for rule, pattern in rules:
                 if field.surface not in rule.surfaces:
                     continue
-                snippet = self._evidence(rule, field, norm, manifest, secret_rules)
+                snippet = self._evidence(rule, pattern, field, norm, manifest, secret_rules)
                 if snippet is not None:
                     snippet = redact_secrets(snippet, secret_rules)
                     findings.append(self._finding(rule, field, snippet))
@@ -257,6 +258,7 @@ class RuleAnalyzer(Analyzer):
     def _evidence(
         self,
         rule: Rule,
+        pattern: re.Pattern[str],
         field: TextField,
         norm: Normalized | None,
         manifest: Manifest,
@@ -268,23 +270,31 @@ class RuleAnalyzer(Analyzer):
         def secrets() -> list[Span]:
             return [m.span() for r in secret_rules for m in r.finditer(field.text)]
 
-        match = self._first_accepted(rule, field.text, field, manifest)
+        match = self._first_accepted(rule, pattern, field.text, field, manifest)
         if match is not None:
             return self.snippet(rule, match, secrets())
         if norm is None or norm.text == field.text:
             return None
         if rule.kind not in ("regex", "keywords"):
             return None
-        folded = self._first_accepted(rule, norm.text, field, manifest)
+        folded = self._first_accepted(rule, pattern, norm.text, field, manifest)
         if folded is None:
             return None
         start, end = norm.original_span(folded.start(), folded.end())
         return context_snippet(field.text, start, end, keep_whole=secrets())
 
     def _first_accepted(
-        self, rule: Rule, text: str, field: TextField, manifest: Manifest
+        self,
+        rule: Rule,
+        pattern: re.Pattern[str],
+        text: str,
+        field: TextField,
+        manifest: Manifest,
     ) -> re.Match[str] | None:
-        return next((m for m in rule.finditer(text) if self.accept(rule, m, field, manifest)), None)
+        for match in pattern.finditer(text):
+            if self.accept(rule, match, field, manifest):
+                return match
+        return None
 
     def accept(
         self, rule: Rule, match: re.Match[str], field: TextField, manifest: Manifest
