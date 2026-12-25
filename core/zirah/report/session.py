@@ -19,6 +19,8 @@ from zirah.report.discover import COMMAND_CHARS, client_label
 from zirah.report.terminal import GRADE_STYLE, REPORT_WIDTH, SEVERITY_STYLE
 from zirah.scan import SessionEntry, SessionScan
 
+CLIENT_WIDTH = 21
+"""Widest client column. Longer names wrap, so that the result keeps its space."""
 STATUS_STYLE = {"scanned": "", "skipped": "yellow", "failed": "bold red", "duplicate": "dim"}
 
 
@@ -38,7 +40,8 @@ def render(run: SessionScan) -> RenderableType:
         f"{counts['duplicate']} duplicates.\n"
     )
     table = Table(expand=False)
-    for column in ("Client", "Server", "Command or URL", "Result", "Findings"):
+    table.add_column("Client", overflow="fold", max_width=CLIENT_WIDTH)
+    for column in ("Server", "Command or URL", "Result", "Findings"):
         table.add_column(column, overflow="fold")
     for entry in run.entries:
         table.add_row(*_row(entry))

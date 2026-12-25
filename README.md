@@ -58,8 +58,9 @@ It gets grade **F, trust score 0/100** with 12 findings across D1-D4, each with 
 location, evidence and fix. `zirah scan examples/benign/manifest.json` gets **A, 100/100**.
 
 **2. Check what is configured on your machine.** `discover` reads the MCP configs of Claude
-Desktop, Claude Code, Cursor, VS Code and Windsurf. It is read-only and offline: nothing is
-run or sent anywhere, and secrets in configs are redacted.
+Desktop, Claude Code, Grok Build (formerly Cursor), VS Code and Devin Desktop (formerly
+Windsurf). It is read-only and offline: nothing is run or sent anywhere, and secrets in configs
+are redacted.
 
 ```bash
 zirah discover
@@ -135,7 +136,7 @@ with this model does not reliably catch these cases.
 |---|---|
 | Detection rules | 49 (D1 21, D2 14, D3 4, D4 10); 4 of them need the LLM judge |
 | Our own benign samples with a false positive | 0 of 13 (INFO notes, which cost no points: 1) |
-| Attack cases from the external test | 9 of 15 found, 6 known gaps (listed above) |
+| Attack cases from the external test | 9 of 15 audit attack cases, not real-world accuracy; 6 known gaps (listed above) |
 | Full test run for 0.1.1 | 1514 passed, 6 known gaps fail as expected, 100% line coverage |
 <!-- numbers end -->
 
@@ -227,10 +228,10 @@ commas (JSONC) are accepted.
 | Client | User config | Project config (current directory) |
 |---|---|---|
 | Claude Desktop | `claude_desktop_config.json` in the Claude data folder: Windows see below, macOS `~/Library/Application Support/Claude`, Linux `~/.config/Claude` | none |
-| Claude Code | `~/.claude.json` (user servers and per-project servers) | `.mcp.json` |
-| Cursor | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
-| VS Code | `mcp.json` and `settings.json` (`mcp.servers`) in the user folder: Windows `%APPDATA%\Code\User`, macOS `~/Library/Application Support/Code/User`, Linux `~/.config/Code/User` | `.vscode/mcp.json` |
-| Windsurf | `~/.codeium/windsurf/mcp_config.json` | none |
+| Claude Code | `~/.claude.json` (user servers and per-project servers), the same file in `CLAUDE_CONFIG_DIR`, the older `.config.json` in the config folder, and `managed-mcp.json` set by an administrator: Windows `C:\Program Files\ClaudeCode`, macOS `/Library/Application Support/ClaudeCode`, Linux `/etc/claude-code` | `.mcp.json` |
+| Grok Build (formerly Cursor) | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
+| VS Code | `mcp.json` and `settings.json` (`mcp.servers`) in the user folder and in each `profiles\<id>` folder in it: Windows `%APPDATA%\Code\User`, macOS `~/Library/Application Support/Code/User`, Linux `~/.config/Code/User` | `.vscode/mcp.json` |
+| Devin Desktop (formerly Windsurf) | `mcp_config.json` in `~/.config/devin` (or `$XDG_CONFIG_HOME/devin`), Windows also `%APPDATA%\devin`; older files in `~/.codeium/windsurf` and `~/.codeium/windsurf-next` | `.devin/mcp_config.json`, `.devin/mcp_config.local.json` |
 
 On Windows, the file Claude Desktop uses depends on its version and on how it was installed.
 Zirah cannot tell which one is active, so it reads `claude_desktop_config.json` in all of these
@@ -251,6 +252,9 @@ no server is found at all, every path that was checked is listed.
 
 Claude Desktop servers installed as extensions (`.dxt`, `.mcpb`) are not in the config file.
 Zirah does not check them yet.
+
+WSL has its own home folder. Zirah on Windows does not see clients that are set up inside WSL, so
+run Zirah inside WSL as well to check those.
 
 It also reads your approved list if there is one (see above).
 

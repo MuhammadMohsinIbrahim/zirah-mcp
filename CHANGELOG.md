@@ -16,6 +16,12 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   system, and when `CLAUDE_USER_DATA_DIR` is set. 0.1.0 and 0.1.1 looked only in the standard
   folder and could report 0 servers without a warning. All known folders are read, because the
   file in use depends on the version and the install.
+- `discover` and `scan --all` now also read these files of clients they already support:
+  - Claude Code: the config in `CLAUDE_CONFIG_DIR`, the older `.config.json`, and
+    `managed-mcp.json`, which an administrator sets.
+  - VS Code: `mcp.json` and `settings.json` of every profile.
+  - Devin Desktop (formerly Windsurf): the new `devin` folders and the project files in
+    `.devin`. The old Windsurf folder is still read.
 - `scan --all` now prints the warnings from `discover`, for example about a config file that
   is not valid JSON. Before, such a file was left out without a message.
 - An empty config file is reported as a file without servers, not as broken JSON.
@@ -30,6 +36,14 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   each server, `install`.
 - `discover` and `scan --all` say that Claude Desktop extensions (`.dxt`, `.mcpb`) are not
   checked yet.
+
+### Changed
+
+- Reports show the new names of two clients next to the old ones: Grok Build (formerly Cursor)
+  and Devin Desktop (formerly Windsurf). The ids `cursor` and `windsurf` in JSON reports and
+  approved lists stay the same.
+- The README says that Zirah on Windows does not see clients set up inside WSL, and that
+  "9 of 15" counts audit attack cases, not real-world accuracy.
 
 ## [0.1.1] - 2026-12-25
 

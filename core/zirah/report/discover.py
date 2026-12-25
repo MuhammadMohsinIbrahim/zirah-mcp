@@ -20,9 +20,9 @@ COMMAND_CHARS = 80
 CLIENT_NAMES: dict[Client, str] = {
     "claude-desktop": "Claude Desktop",
     "claude-code": "Claude Code",
-    "cursor": "Cursor",
+    "cursor": "Grok Build (formerly Cursor)",
     "vscode": "VS Code",
-    "windsurf": "Windsurf",
+    "windsurf": "Devin Desktop (formerly Windsurf)",
 }
 
 
