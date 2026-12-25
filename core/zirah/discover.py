@@ -1,8 +1,9 @@
 """D14 shadow MCP discovery: find the MCP servers configured on this machine.
 
-Reads the MCP configs of Claude Desktop, Claude Code, Cursor, VS Code and Windsurf (user and
-project level, Windows, macOS and Linux paths), lists every server, and marks servers that are
-not on the user's approved list (``~/.config/zirah/approved.yaml``).
+Reads the MCP configs of Claude Desktop, Claude Code, Grok Build (formerly Cursor), VS Code and
+Devin Desktop (formerly Windsurf), at user and project level, on Windows, macOS and Linux. Lists
+every server, and marks servers that are not on the user's approved list
+(``~/.config/zirah/approved.yaml``).
 
 Read-only and offline: nothing is executed, nothing is sent anywhere, and there is no upload
 path. Secrets stay out of the output: environment and header *values* are never shown (only
@@ -29,6 +30,8 @@ from zirah.models import Module, Target, TargetKind
 from zirah.rulepack import Rule, load_rulepack
 
 Client = Literal["claude-desktop", "claude-code", "cursor", "vscode", "windsurf"]
+"""``cursor`` is now Grok Build and ``windsurf`` is now Devin Desktop. The ids stay, because
+approved lists and JSON reports use them."""
 Platform = Literal["windows", "macos", "linux"]
 HttpTransport = Literal["auto", "streamable-http", "sse"]
 
@@ -38,6 +41,14 @@ APPROVED_ENV: Final = "ZIRAH_APPROVED"
 """Overrides the approved-list path."""
 CLAUDE_DATA_ENV: Final = "CLAUDE_USER_DATA_DIR"
 """Moves the whole Claude Desktop data folder (read by the app itself)."""
+CLAUDE_CODE_ENV: Final = "CLAUDE_CONFIG_DIR"
+"""Moves the Claude Code config folder. ``.claude.json`` moves with it."""
+MANAGED_MCP: Final[dict[Platform, Path]] = {
+    "windows": Path("C:/Program Files/ClaudeCode/managed-mcp.json"),
+    "macos": Path("/Library/Application Support/ClaudeCode/managed-mcp.json"),
+    "linux": Path("/etc/claude-code/managed-mcp.json"),
+}
+"""Claude Code servers set by an administrator, for every user of the machine."""
 CLAUDE_CONFIG: Final = "claude_desktop_config.json"
 CLAUDE_PACKAGES: Final = ("claude", "anthropicpbc.claude", "anthropic.claudedesktop")
 """Windows package names of Claude Desktop, without the publisher id after the ``_``."""
@@ -68,7 +79,8 @@ class DiscoveredServer(BaseModel):
 
     client: Client
     scope: str
-    """``user``, or ``project:<path>`` for per-project configs."""
+    """``user``, ``profile:<id>`` for a VS Code profile, ``managed`` for servers set by an
+    administrator, or ``project:<path>`` for per-project configs."""
     config_path: str
     install: str | None = None
     """Claude Desktop only: ``standard``, or the name of the Windows package it belongs to."""
@@ -211,20 +223,25 @@ def config_locations(
     appdata: Path | None = None,
     localappdata: Path | None = None,
     *,
-    claude_data: Path | None = None,
+    env: Mapping[str, str] | None = None,
     warnings: list[str] | None = None,
 ) -> list[ConfigLocation]:
     """Every config file the five clients may use on ``platform``, user level first.
 
-    Only folder names are listed here, to find Claude Desktop's package folders. Folders that
-    cannot be listed are added to ``warnings``.
+    Only folder names are listed here, to find Claude Desktop's package folders and VS Code
+    profiles. Folders that cannot be listed are added to ``warnings``. ``env`` holds the
+    variables that move a client's folder.
     """
     warnings = [] if warnings is None else warnings
+    env = {} if env is None else env
+    devin = Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "devin"
+    windsurf = [devin, *(home / ".codeium" / name for name in ("windsurf", "windsurf-next"))]
     if platform == "windows":
         roaming = appdata or home / "AppData" / "Roaming"
         local = localappdata or home / "AppData" / "Local"
         claude_desktop = _claude_desktop_windows(roaming, local, warnings)
         vscode_user = roaming / "Code" / "User"
+        windsurf.insert(0, roaming / "devin")
     elif platform == "macos":
         support = home / "Library" / "Application Support"
         claude_desktop = [(support / name, STANDARD) for name in ("Claude", "Claude-3p")]
@@ -234,21 +251,36 @@ def config_locations(
         claude_desktop = [(config / name, STANDARD) for name in ("Claude", "Claude-3p")]
         vscode_user = config / "Code" / "User"
 
-    if claude_data is not None:
-        claude_desktop.insert(0, (claude_data, STANDARD))
+    if env.get(CLAUDE_DATA_ENV):
+        claude_desktop.insert(0, (Path(env[CLAUDE_DATA_ENV]), STANDARD))
+    # ``.config.json`` is the older name; Claude Code still prefers it when it exists.
+    claude_code = [home / ".claude.json", home / ".claude" / ".config.json"]
+    if env.get(CLAUDE_CODE_ENV):
+        moved = Path(env[CLAUDE_CODE_ENV])
+        claude_code = [moved / ".claude.json", moved / ".config.json", *claude_code]
+    # With no profile, still name the place that was checked.
+    profiles = _subfolders(vscode_user / "profiles", warnings) or [vscode_user / "profiles" / "*"]
 
     locations = [
         *(
             ConfigLocation("claude-desktop", folder / CLAUDE_CONFIG, "user", "mcpServers", install)
             for folder, install in claude_desktop
         ),
-        ConfigLocation("claude-code", home / ".claude.json", "user", "claude-code-user"),
+        *(ConfigLocation("claude-code", path, "user", "claude-code-user") for path in claude_code),
+        ConfigLocation("claude-code", MANAGED_MCP[platform], "managed", "mcpServers"),
         ConfigLocation("cursor", home / ".cursor" / "mcp.json", "user", "mcpServers"),
         ConfigLocation("vscode", vscode_user / "mcp.json", "user", "servers"),
         ConfigLocation("vscode", vscode_user / "settings.json", "user", "vscode-settings"),
-        ConfigLocation(
-            "windsurf", home / ".codeium" / "windsurf" / "mcp_config.json", "user", "mcpServers"
-        ),
+    ]
+    for profile in profiles:
+        scope = f"profile:{profile.name}"
+        locations += [
+            ConfigLocation("vscode", profile / "mcp.json", scope, "servers"),
+            ConfigLocation("vscode", profile / "settings.json", scope, "vscode-settings"),
+        ]
+    locations += [
+        ConfigLocation("windsurf", folder / "mcp_config.json", "user", "mcpServers")
+        for folder in windsurf
     ]
     if cwd is not None:
         project = f"project:{cwd}"
@@ -256,6 +288,10 @@ def config_locations(
             ConfigLocation("claude-code", cwd / ".mcp.json", project, "mcpServers"),
             ConfigLocation("cursor", cwd / ".cursor" / "mcp.json", project, "mcpServers"),
             ConfigLocation("vscode", cwd / ".vscode" / "mcp.json", project, "servers"),
+            *(
+                ConfigLocation("windsurf", cwd / ".devin" / name, project, "mcpServers")
+                for name in ("mcp_config.json", "mcp_config.local.json")
+            ),
         ]
     return locations
 
@@ -281,7 +317,6 @@ def discover(
         appdata = Path(env["APPDATA"])
     if localappdata is None and platform == "windows" and env.get("LOCALAPPDATA"):
         localappdata = Path(env["LOCALAPPDATA"])
-    claude_data = Path(env[CLAUDE_DATA_ENV]) if env.get(CLAUDE_DATA_ENV) else None
     secret_rules = load_rulepack().for_module(Module.D4)
 
     servers: list[DiscoveredServer] = []
@@ -290,7 +325,7 @@ def discover(
     present: set[Client] = set()
     seen: set[tuple[Client, Path]] = set()
     locations = config_locations(
-        home, platform, cwd, appdata, localappdata, claude_data=claude_data, warnings=warnings
+        home, platform, cwd, appdata, localappdata, env=env, warnings=warnings
     )
     for location in locations:
         if not _exists(location.path):

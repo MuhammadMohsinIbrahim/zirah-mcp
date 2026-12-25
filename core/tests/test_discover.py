@@ -50,6 +50,7 @@ def build_home(tmp_path: Path, platform: Platform) -> tuple[Path, Path, Path]:
         "claude-code-project": "project_mcp.json",
         "vscode-project": "workspace_vscode_mcp.json",
     }
+    done: set[str] = set()
     for path, loc in by_client.items():
         key = {
             ("claude-desktop", "user"): "claude-desktop",
@@ -61,12 +62,13 @@ def build_home(tmp_path: Path, platform: Platform) -> tuple[Path, Path, Path]:
         }.get((loc.client, loc.scope.split(":")[0]))
         if loc.client == "vscode" and loc.scope == "user":
             key = "vscode-settings" if path.name == "settings.json" else "vscode-mcp"
-        if key is None:
-            continue
+        if key is None or key in done:
+            continue  # one file per client; the other places have their own tests below
         if loc.client == "claude-desktop" and (
             path.parent.name != "Claude" or "Packages" in path.parts
         ):
             continue  # the other Claude Desktop folders have their own tests below
+        done.add(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(FIXTURES / sources[key], path)
     return home, project, appdata
@@ -518,7 +520,9 @@ def test_folder_that_cannot_be_listed_is_a_warning(
     monkeypatch.setattr(os, "scandir", denied)
     result = discover(home=tmp_path, platform="windows", env={})
     assert names(result) == ["notes"]  # the other places are still read
-    assert [w.rpartition(": ")[2] for w in result.warnings] == ["cannot list (PermissionError)"] * 2
+    assert [w.rpartition(": ")[2] for w in result.warnings] == [
+        "cannot list (PermissionError)"
+    ] * 3  # Packages, Claude-Data and VS Code profiles
 
 
 def test_config_that_cannot_be_checked_is_a_warning_not_missing(
@@ -548,7 +552,8 @@ def test_cli_says_what_was_not_found_or_not_read(
     (tmp_path / "project").mkdir()
     monkeypatch.chdir(tmp_path / "project")
     out = flat(CliRunner().invoke(app, args).output)
-    assert "No config file found for: Claude Desktop, Claude Code, VS Code, Windsurf." in out
+    assert "No config file found for: Claude Desktop, Claude Code, VS Code, Devin Desktop " in out
+    assert "(formerly Windsurf). If you use one of these" in out
     assert "place Zirah does not check" in out
     assert "not valid JSON" in out
 
@@ -559,3 +564,174 @@ def test_no_note_when_every_client_was_found(tmp_path: Path) -> None:
     assert result.not_found == ()
     assert "No config file found" not in shown(result)
     assert "Paths checked" not in shown(result)
+
+
+# --- Other places the supported clients use ------------------------------------------------------
+
+
+def put_servers(path: Path, name: str, key: str = "mcpServers") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data: dict[str, Any] = {key: {name: {"command": f"{name}-server"}}}
+    if path.name == "settings.json":
+        data = {"mcp": data}
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def only_server(discovery: Discovery) -> tuple[str, str, str]:
+    (server,) = discovery.servers
+    assert discovery.warnings == ()
+    return server.client, server.scope, server.config_path
+
+
+@pytest.mark.parametrize("platform", ["windows", "macos", "linux"])
+@pytest.mark.parametrize("name", [".claude.json", ".config.json"])
+def test_claude_code_config_folder_from_the_environment(
+    tmp_path: Path, platform: Platform, name: str
+) -> None:
+    put_servers(tmp_path / "moved" / name, "notes")
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path / "moved")}
+    result = discover(home=tmp_path / "home", platform=platform, env=env)
+    assert only_server(result) == ("claude-code", "user", str(tmp_path / "moved" / name))
+
+
+def test_moved_claude_code_config_does_not_hide_the_one_at_home(tmp_path: Path) -> None:
+    put_servers(tmp_path / "moved/.claude.json", "new")
+    put_servers(tmp_path / "home/.claude.json", "old")
+    put_servers(tmp_path / "home/.claude/.config.json", "older")
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path / "moved")}
+    result = discover(home=tmp_path / "home", platform="linux", env=env)
+    assert [s.name for s in result.servers] == ["new", "old", "older"]
+
+
+def test_managed_claude_code_servers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "ClaudeCode/managed-mcp.json"
+    put_servers(path, "company")
+    monkeypatch.setitem(discover_mod.MANAGED_MCP, "windows", path)
+    result = discover(home=tmp_path / "home", platform="windows", env={})
+    assert only_server(result) == ("claude-code", "managed", str(path))
+    assert "managed" in shown(result)
+
+
+@pytest.mark.parametrize(
+    ("platform", "user"),
+    [
+        ("windows", "AppData/Roaming/Code/User"),
+        ("macos", "Library/Application Support/Code/User"),
+        ("linux", ".config/Code/User"),
+    ],
+)
+@pytest.mark.parametrize(("name", "key"), [("mcp.json", "servers"), ("settings.json", "servers")])
+def test_vscode_profiles(
+    tmp_path: Path, platform: Platform, user: str, name: str, key: str
+) -> None:
+    path = tmp_path / user / "profiles" / "-1a2b3c" / name
+    put_servers(path, "notes", key)
+    result = discover(home=tmp_path, platform=platform, env={})
+    assert only_server(result) == ("vscode", "profile:-1a2b3c", str(path))
+
+
+def test_every_vscode_profile_is_read(tmp_path: Path) -> None:
+    user = tmp_path / ".config/Code/User"
+    put_servers(user / "mcp.json", "main", "servers")
+    for profile in ("one", "two"):
+        put_servers(user / "profiles" / profile / "mcp.json", profile, "servers")
+    result = discover(home=tmp_path, platform="linux", env={})
+    assert [s.name for s in result.servers] == ["main", "one", "two"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "path"),
+    [
+        ("windows", "AppData/Roaming/devin"),
+        ("windows", ".config/devin"),
+        ("macos", ".config/devin"),
+        ("linux", ".config/devin"),
+        ("linux", ".codeium/windsurf"),
+        ("linux", ".codeium/windsurf-next"),
+        ("windows", ".codeium/windsurf"),
+    ],
+)
+def test_devin_desktop_folders(tmp_path: Path, platform: Platform, path: str) -> None:
+    file = tmp_path / path / "mcp_config.json"
+    put_servers(file, "notes")
+    result = discover(home=tmp_path, platform=platform, env={})
+    assert only_server(result) == ("windsurf", "user", str(file))
+    assert "Devin Desktop (formerly Windsurf)" in shown(result)
+
+
+def test_devin_desktop_folder_from_xdg_config_home(tmp_path: Path) -> None:
+    put_servers(tmp_path / "xdg/devin/mcp_config.json", "notes")
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+    result = discover(home=tmp_path / "home", platform="linux", env=env)
+    assert only_server(result)[0] == "windsurf"
+
+
+@pytest.mark.parametrize("name", ["mcp_config.json", "mcp_config.local.json"])
+def test_devin_desktop_project_files(tmp_path: Path, name: str) -> None:
+    project = tmp_path / "project"
+    put_servers(project / ".devin" / name, "notes")
+    result = discover(home=tmp_path / "home", cwd=project, platform="linux", env={})
+    assert only_server(result)[:2] == ("windsurf", f"project:{project}")
+
+
+def test_renamed_clients_show_both_names(tmp_path: Path) -> None:
+    put_servers(tmp_path / ".cursor/mcp.json", "notes")
+    result = discover(home=tmp_path, platform="linux", env={})
+    assert result.servers[0].client == "cursor"  # the id in JSON and approved lists stays
+    assert "Grok Build (formerly Cursor)" in shown(result)
+
+
+def test_managed_paths_are_the_documented_ones() -> None:
+    source = Path(discover_mod.__file__).read_text(encoding="utf-8")
+    for path in (
+        "C:/Program Files/ClaudeCode/managed-mcp.json",
+        "/Library/Application Support/ClaudeCode/managed-mcp.json",
+        "/etc/claude-code/managed-mcp.json",
+    ):
+        assert f'Path("{path}")' in source
+
+
+@pytest.mark.parametrize("width", [60, 80, 100])
+def test_scan_all_never_breaks_a_client_name(tmp_path: Path, width: int) -> None:
+    family = "AnthropicPBC.Claude_fnn82j28hfe8t"  # the longest known package name
+    package = tmp_path / "AppData/Local/Packages" / family / "LocalCache/Roaming/Claude"
+    put_servers(package / "claude_desktop_config.json", "files")
+    put_servers(tmp_path / ".cursor/mcp.json", "linear")
+    put_servers(tmp_path / "AppData/Roaming/devin/mcp_config.json", "weather")
+    result = discover(home=tmp_path, platform="windows", env={})
+    run = session_report.plain_text(scan_all(result.servers), width=width)
+    lines = [line.strip() for line in run.splitlines()]
+    assert "Grok Build (formerly Cursor)" in lines
+    assert "Devin Desktop (formerly Windsurf)" in lines
+    assert f"Claude Desktop (Windows package {family})" in " ".join(lines)
+    for server in ("files", "linear", "weather"):
+        assert any(server in line and "skipped" in line for line in lines)
+
+
+def test_scan_all_shows_each_client_once(tmp_path: Path) -> None:
+    """User files are read before project files, so one client's servers are not in a row."""
+    home, project = tmp_path / "home", tmp_path / "project"
+    put_servers(home / ".claude.json", "code-user")
+    put_servers(home / ".cursor/mcp.json", "grok-user")
+    put_servers(home / ".config/devin/mcp_config.json", "devin-user")
+    put_servers(project / ".mcp.json", "code-project")
+    put_servers(project / ".cursor/mcp.json", "grok-project")
+    result = discover(home=home, cwd=project, platform="linux", env={})
+    order = ["claude-code", "cursor", "windsurf", "claude-code", "cursor"]
+    assert [s.client for s in result.servers] == order
+
+    run = scan_all(result.servers)
+    assert [e.server.client for e in run.entries] == order  # JSON keeps the order of the files
+    text = session_report.plain_text(run)
+    shown_order = [
+        "Claude Code",
+        "code-user",
+        "code-project",
+        "Grok Build (formerly Cursor)",
+        "grok-user",
+        "grok-project",
+        "Devin Desktop (formerly Windsurf)",
+        "devin-user",
+    ]
+    lines = [line.strip("│ ").split("  ")[0].split(" │")[0] for line in text.splitlines()]
+    assert [line for line in lines if line in shown_order] == shown_order

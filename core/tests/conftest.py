@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 
-from zirah import egress
+from zirah import discover, egress
 from zirah.llm import ENV_VAR as LLM_ENV_VAR
 from zirah.llm import TIMEOUT_ENV_VAR, anthropic, openai
 
@@ -46,10 +46,14 @@ def pinned_console_width(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def no_real_client_folders(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_real_client_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``discover`` finds these from the fake home, never from this machine."""
-    for name in ("APPDATA", "LOCALAPPDATA", "CLAUDE_USER_DATA_DIR"):
+    moves = ("CLAUDE_USER_DATA_DIR", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME")
+    for name in ("APPDATA", "LOCALAPPDATA", *moves):
         monkeypatch.delenv(name, raising=False)
+    for platform in discover.MANAGED_MCP:
+        missing = tmp_path / "no-managed-config" / "managed-mcp.json"
+        monkeypatch.setitem(discover.MANAGED_MCP, platform, missing)
 
 
 @pytest.fixture(autouse=True)

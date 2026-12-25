@@ -1,4 +1,4 @@
-"""Reports for ``zirah scan --all``: one summary table, or the ``ScanSession`` as JSON."""
+"""Reports for ``zirah scan --all``: a summary table per client, or the ``ScanSession`` as JSON."""
 
 from __future__ import annotations
 
@@ -37,11 +37,19 @@ def render(run: SessionScan) -> RenderableType:
         f"{counts['skipped']} skipped, {counts['failed']} failed, "
         f"{counts['duplicate']} duplicates.\n"
     )
-    table = Table(expand=False)
-    for column in ("Client", "Server", "Command or URL", "Result", "Findings"):
-        table.add_column(column, overflow="fold")
+    # The client is a heading, not a column: a long name would take the space of the result.
+    # Entries of one client can be apart, because project files are read after all user files.
+    clients: dict[str, list[SessionEntry]] = {}
     for entry in run.entries:
-        table.add_row(*_row(entry))
+        clients.setdefault(_client(entry), []).append(entry)
+    tables: list[RenderableType] = []
+    for label, entries in clients.items():
+        table = Table(expand=False)
+        for column in ("Server", "Command or URL", "Result", "Findings"):
+            table.add_column(column, overflow="fold")
+        for entry in entries:
+            table.add_row(*_row(entry))
+        tables += [Text(label, style="bold"), table]
     notes = [
         Text(
             f"{entry.server.client}/{escape_text(entry.server.name)}: {escape_text(entry.message)}",
@@ -50,7 +58,7 @@ def render(run: SessionScan) -> RenderableType:
         for entry in run.entries
         if entry.status == "failed"
     ]
-    return Group(header, table, *notes)
+    return Group(header, *tables, *notes)
 
 
 def print_report(run: SessionScan, console: Console) -> None:
@@ -61,10 +69,13 @@ def plain_text(run: SessionScan, width: int = REPORT_WIDTH) -> str:
     return common.plain_text(render(run), width)
 
 
+def _client(entry: SessionEntry) -> str:
+    return escape_text(client_label(entry.server.client, entry.server.install))
+
+
 def _row(entry: SessionEntry) -> list[Text]:
     server = entry.server
     cells = [
-        Text(escape_text(client_label(server.client, server.install))),
         Text(escape_text(server.name)),
         Text(shorten(escape_text(server.command_line), COMMAND_CHARS)),
     ]

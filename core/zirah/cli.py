@@ -230,8 +230,9 @@ def discover_command(
         ),
     ] = None,
 ) -> None:
-    """List the MCP servers configured in Claude Desktop, Claude Code, Cursor, VS Code and
-    Windsurf on this machine. Read-only and offline; nothing is run or uploaded.
+    """List the MCP servers configured in Claude Desktop, Claude Code, Grok Build (formerly
+    Cursor), VS Code and Devin Desktop (formerly Windsurf) on this machine.
+    Read-only and offline; nothing is run or uploaded.
 
     Exit codes: 0 done, 1 servers missing from the approved list (only when a list exists).
     """
