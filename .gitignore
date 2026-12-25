@@ -14,6 +14,8 @@ dist/
 .coverage.*
 htmlcov/
 coverage.xml
+coverage.json
+run.xml
 
 # Secrets
 .env

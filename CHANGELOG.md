@@ -35,6 +35,8 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   without a visible notice).
 - README: a "What v0.1 does not catch" section that lists the known gaps from an external
   test of 0.1.0, each kept as a strict expected-failure test.
+- README: a "Measured numbers" table with the rule count, false positives on our own benign
+  samples and the external test results. A script writes it and CI checks it.
 - Tests for 19 cases from an external test of 0.1.0 (`core/tests/audit/`).
 - README: a "What `zirah discover` reads" section listing every config file per client.
 
