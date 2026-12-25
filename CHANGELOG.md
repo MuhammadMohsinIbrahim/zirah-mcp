@@ -9,6 +9,28 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ## [Unreleased]
 
+### Fixed
+
+- `discover` and `scan --all` now find Claude Desktop servers when the app does not use the
+  standard `Claude` folder: on Windows package (MSIX) installs, in third-party (3P) mode on any
+  system, and when `CLAUDE_USER_DATA_DIR` is set. 0.1.0 and 0.1.1 looked only in the standard
+  folder and could report 0 servers without a warning. All known folders are read, because the
+  file in use depends on the version and the install.
+- `scan --all` now prints the warnings from `discover`, for example about a config file that
+  is not valid JSON. Before, such a file was left out without a message.
+- An empty config file is reported as a file without servers, not as broken JSON.
+
+### Added
+
+- `discover` shows the config file each server came from and, for Claude Desktop, the type of
+  install. It warns when Claude Desktop config files list different servers.
+- `discover` and `scan --all` name files without servers and clients without a config file,
+  and list every path checked when no server is found.
+- `discover --format json` has the new fields `files`, `paths_checked`, `not_found` and, for
+  each server, `install`.
+- `discover` and `scan --all` say that Claude Desktop extensions (`.dxt`, `.mcpb`) are not
+  checked yet.
+
 ## [0.1.1] - 2026-12-25
 
 Fixes and clearer reports. Rule pack: 2026.12.1. Report schema: 0.3.

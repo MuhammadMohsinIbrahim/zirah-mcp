@@ -46,6 +46,13 @@ def pinned_console_width(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_client_folders(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``discover`` finds these from the fake home, never from this machine."""
+    for name in ("APPDATA", "LOCALAPPDATA", "CLAUDE_USER_DATA_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def fresh_egress_notices() -> None:
     """Each test starts a new run, so its first contact with a destination is announced."""
     egress.reset()

@@ -11,13 +11,13 @@ from rich.console import Console, Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
-from zirah.discover import DiscoveredServer, Discovery
+from zirah.discover import STANDARD, Client, ConfigFile, DiscoveredServer, Discovery
 from zirah.report.common import escape_text, shorten
 
 COMMAND_CHARS = 80
 """Longest command line or URL shown in the table."""
 
-CLIENT_NAMES = {
+CLIENT_NAMES: dict[Client, str] = {
     "claude-desktop": "Claude Desktop",
     "claude-code": "Claude Code",
     "cursor": "Cursor",
@@ -26,8 +26,42 @@ CLIENT_NAMES = {
 }
 
 
+EXTENSIONS_NOTE = (
+    "Claude Desktop servers installed as extensions (.dxt, .mcpb) are not in the config file and "
+    "are not checked yet."
+)
+
+
+def client_label(client: Client, install: str | None) -> str:
+    """The client's name, with the Claude Desktop install type if it has one."""
+    if install is None:
+        return CLIENT_NAMES[client]
+    kind = "standard install" if install == STANDARD else f"Windows package {install}"
+    return f"{CLIENT_NAMES[client]} ({kind})"
+
+
 def render_json(discovery: Discovery) -> str:
     return discovery.model_dump_json(indent=2) + "\n"
+
+
+def notes(discovery: Discovery) -> list[str]:
+    """What was not covered, so that "0 servers" is never read as "none on this machine"."""
+    lines = [
+        f"File found, no servers: {client_label(f.client, f.install)}, {f.path}"
+        for f in discovery.files
+        if f.status == "no-servers"
+    ]
+    if discovery.not_found:
+        names = ", ".join(CLIENT_NAMES[client] for client in discovery.not_found)
+        lines.append(
+            f"No config file found for: {names}. If you use one of these, its config may be in a "
+            "place Zirah does not check."
+        )
+    if not discovery.servers:
+        lines.append("Paths checked:")
+        lines += [f"  {path}" for path in discovery.paths_checked]
+    lines.append(EXTENSIONS_NOTE)
+    return [escape_text(line) for line in lines]
 
 
 def render(discovery: Discovery) -> RenderableType:
@@ -53,12 +87,15 @@ def render(discovery: Discovery) -> RenderableType:
             f"({escape_text(discovery.approved_list)}).\n",
             style=style,
         )
+    header.append("".join(f"{note}\n" for note in notes(discovery)), style="dim")
     parts.append(header)
 
-    for client, name in CLIENT_NAMES.items():
-        servers = [s for s in discovery.servers if s.client == client]
+    for file in discovery.files:
+        servers = [
+            s for s in discovery.servers if (s.client, s.config_path) == (file.client, file.path)
+        ]
         if servers:
-            parts.append(_table(name, servers, discovery.approved_list is not None))
+            parts += [_heading(file), _table(servers, discovery.approved_list is not None)]
 
     parts.extend(
         Text(f"Warning: {escape_text(warning)}", style="yellow") for warning in discovery.warnings
@@ -70,8 +107,13 @@ def print_report(discovery: Discovery, console: Console) -> None:
     console.print(render(discovery))
 
 
-def _table(title: str, servers: list[DiscoveredServer], approval: bool) -> Table:
-    table = Table(title=title, title_justify="left", title_style="bold", expand=False)
+def _heading(file: ConfigFile) -> Text:
+    heading = Text(escape_text(client_label(file.client, file.install)), style="bold")
+    return heading.append(f"\n{escape_text(file.path)}", style="dim not bold")
+
+
+def _table(servers: list[DiscoveredServer], approval: bool) -> Table:
+    table = Table(expand=False)
     table.add_column("Name")
     table.add_column("Scope")
     table.add_column("Type")
