@@ -30,7 +30,8 @@ assets:
     class: credential
     level: low
     patterns:
-      - '{home}/\.ssh\b(?!/(?:config|known_hosts)\b)'
+      # Public keys (*.pub) are not secret. A path that goes on after .pub still counts.
+      - '{home}/\.ssh\b(?!/(?:config|known_hosts)\b)(?!/[\w.*-]+\.pub(?![\w/-]|\.\w))'
   - id: aws-credentials
     label: AWS credentials file
     class: credential

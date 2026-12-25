@@ -23,4 +23,4 @@
 #                                    # server | target. Default: everything in the manifest
 #                                    # (target args are only scanned when listed).
 #       references: []               # optional URLs
-version: "2026.10.2"
+version: "2026.12.1"

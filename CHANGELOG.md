@@ -55,6 +55,10 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 - The D1, D2 and D3 text rules also match the NFKC form of the text, so an instruction
   written in look-alike letters (Mathematical Italic, full-width) is found. Evidence shows
   the original characters. Code point rules and D4 secrets still see only the original text.
+- `D1-ACTIVE-HTML` no longer reports a placeholder such as `<script-name>` or
+  `npm run <script>`. A script or iframe tag counts when it has an attribute with a value or
+  a closing tag.
+- `D1-SENSITIVE-FILE-ACCESS` no longer reports a public key such as `~/.ssh/id_rsa.pub`.
 - The `--allow-exec` warning no longer suggests `--docker`, which 0.1 does not have. It now
   says that the flag runs the server command on this machine with your user permissions,
   and to use it only for servers you trust or inside a throwaway VM or container.
@@ -72,7 +76,7 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   other sensitive data (source), tells the model to act (directive), and says where the
   data could go (sink). Source only is INFO for `.env` files, MCP client configs and the
   process environment, and LOW for keys and credential files. Two signals give HIGH, all
-  three CRITICAL. The data catalog is in `rules/assets.yaml`. Rule pack 2026.10.2.
+  three CRITICAL. The data catalog is in `rules/assets.yaml`. Rule pack 2026.12.1.
 - The whole process environment (bare `process.env` or `os.environ`, "environment
   variables", `printenv`, an env dump) is a new source, also in tool text. Named alone it is
   an INFO note, like a `.env` file, because setup text often names environment variables.
