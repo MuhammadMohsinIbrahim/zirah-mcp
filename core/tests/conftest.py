@@ -19,6 +19,7 @@ Anthropic clients do so against mocked transports with fake keys built at run ti
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from collections.abc import Iterator
 from pathlib import Path
@@ -119,6 +120,11 @@ def flat(text: str) -> str:
     For positive checks of phrases that may wrap: ``"Trust score 100/100" in flat(out)``.
     """
     return " ".join(text.split())
+
+
+def unstyled(text: str) -> str:
+    """``text`` without color codes. Typer colors its usage errors on GitHub Actions."""
+    return re.sub(re.escape(chr(27)) + r"\[[0-9;]*m", "", text)
 
 
 def squashed(text: str) -> str:

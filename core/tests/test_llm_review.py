@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import flat
+from conftest import flat, unstyled
 from typer.testing import CliRunner
 
 from zirah import judge as judge_module
@@ -220,7 +220,7 @@ def test_a_bad_flag_is_named_in_the_error() -> None:
 def test_cli_rejects_a_bad_flag(value: str) -> None:
     result = CliRunner().invoke(app, ["scan", str(SEMANTIC), "--llm-timeout", value])
     assert result.exit_code == EXIT_ERROR
-    assert "--llm-timeout" in result.stderr
+    assert "--llm-timeout" in unstyled(result.stderr)
 
 
 def test_cli_rejects_a_bad_variable_only_when_an_llm_is_used(
