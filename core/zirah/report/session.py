@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import io
-
 from rich.console import Console, Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
+from zirah.report import common
 from zirah.report.common import (
     LLM_INCOMPLETE,
     escape_text,
@@ -28,7 +27,7 @@ def render_json(run: SessionScan) -> str:
 
 
 def render(run: SessionScan) -> RenderableType:
-    counts = {status: 0 for status in STATUS_STYLE}
+    counts = dict.fromkeys(STATUS_STYLE, 0)
     for entry in run.entries:
         counts[entry.status] += 1
     header = Text()
@@ -59,9 +58,7 @@ def print_report(run: SessionScan, console: Console) -> None:
 
 
 def plain_text(run: SessionScan, width: int = REPORT_WIDTH) -> str:
-    buffer = io.StringIO()
-    print_report(run, Console(file=buffer, width=width, color_system=None, highlight=False))
-    return "".join(line.rstrip() + "\n" for line in buffer.getvalue().splitlines())
+    return common.plain_text(render(run), width)
 
 
 def _row(entry: SessionEntry) -> list[Text]:

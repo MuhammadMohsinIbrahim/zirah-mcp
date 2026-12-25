@@ -25,6 +25,7 @@ from typing import IO, Any, Final
 from zirah.loaders.base import Loaded, LoaderError
 from zirah.loaders.mcp_client import (
     MAX_MESSAGE_BYTES,
+    METHOD_NOT_FOUND,
     REQUEST_TIMEOUT_S,
     TOTAL_TIMEOUT_S,
     Transport,
@@ -177,7 +178,7 @@ class StdioTransport(Transport):
             reply = {
                 "jsonrpc": "2.0",
                 "id": incoming["id"],
-                "error": {"code": -32601, "message": "not supported by zirah"},
+                "error": {"code": METHOD_NOT_FOUND, "message": "not supported by zirah"},
             }
         with contextlib.suppress(LoaderError):
             self._send(reply)

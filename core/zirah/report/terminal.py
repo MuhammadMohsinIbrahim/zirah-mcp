@@ -7,8 +7,6 @@ markup), so a manifest cannot inject styles, links or terminal escapes.
 
 from __future__ import annotations
 
-import io
-
 from rich.console import Console, Group, RenderableType
 from rich.padding import Padding
 from rich.rule import Rule
@@ -16,6 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from zirah.models import Grade, Severity
+from zirah.report import common
 from zirah.report.common import (
     GRADE_MEANING,
     SAME_TEXT,
@@ -75,10 +74,7 @@ def print_report(scan: Scan, console: Console) -> None:
 
 def plain_text(scan: Scan, width: int = REPORT_WIDTH) -> str:
     """The report without colors, e.g. for ``--output report.txt``."""
-    buffer = io.StringIO()
-    console = Console(file=buffer, width=width, color_system=None, highlight=False)
-    print_report(scan, console)
-    return "".join(line.rstrip() + "\n" for line in buffer.getvalue().splitlines())
+    return common.plain_text(render(scan), width)
 
 
 def _header(scan: Scan) -> RenderableType:

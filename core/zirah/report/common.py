@@ -7,9 +7,12 @@ of acting on the terminal or the page. Secrets are already redacted by the analy
 
 from __future__ import annotations
 
+import io
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+
+from rich.console import Console, RenderableType
 
 from zirah.analyzers.common import TARGET_PREFIX
 from zirah.models import (
@@ -202,9 +205,16 @@ def group_by_location(findings: Sequence[Finding], score: Score) -> list[Locatio
     return groups
 
 
+def plain_text(content: RenderableType, width: int) -> str:
+    """``content`` as text without colors or trailing spaces, e.g. for ``--output report.txt``."""
+    buffer = io.StringIO()
+    Console(file=buffer, width=width, color_system=None, highlight=False).print(content)
+    return "".join(line.rstrip() + "\n" for line in buffer.getvalue().splitlines())
+
+
 def severity_counts(findings: Sequence[Finding]) -> list[tuple[Severity, int]]:
     """How many findings of each severity there are, worst first, zero counts left out."""
-    counts = {severity: 0 for severity in reversed(Severity)}
+    counts = dict.fromkeys(reversed(Severity), 0)
     for finding in findings:
         counts[finding.severity] += 1
     return [(severity, count) for severity, count in counts.items() if count]

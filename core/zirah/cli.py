@@ -197,12 +197,7 @@ def scan_command(
     if output is None:
         _print(outcome, output_format)
     else:
-        text = RENDERERS[output_format](outcome)
-        try:
-            output.write_text(text, encoding="utf-8", newline="\n")
-        except OSError as exc:
-            stderr.print(f"error: cannot write {output}: {exc.strerror}", markup=False)
-            raise typer.Exit(EXIT_ERROR) from None
+        _write_report(output, RENDERERS[output_format](outcome), stderr)
         result = outcome.result
         stderr.print(
             f"Grade {result.grade}, trust score {score_text(result)}, "
@@ -275,11 +270,7 @@ def _scan_every(
     elif output is None:
         sys.stdout.write(text)
     else:
-        try:
-            output.write_text(text, encoding="utf-8", newline="\n")
-        except OSError as exc:
-            stderr.print(f"error: cannot write {output}: {exc.strerror}", markup=False)
-            raise typer.Exit(EXIT_ERROR) from None
+        _write_report(output, text, stderr)
         stderr.print(f"{output_format} session report written to {output}", markup=False)
 
     skipped = sum(entry.status == "skipped" for entry in run.entries)
@@ -318,6 +309,15 @@ def _print(outcome: Scan, output_format: OutputFormat) -> None:
         terminal.print_report(outcome, Console(highlight=False))
     else:
         sys.stdout.write(RENDERERS[output_format](outcome))
+
+
+def _write_report(output: Path, text: str, stderr: Console) -> None:
+    """Write ``text`` to ``output``, or exit with an error when that is not possible."""
+    try:
+        output.write_text(text, encoding="utf-8", newline="\n")
+    except OSError as exc:
+        stderr.print(f"error: cannot write {output}: {exc.strerror}", markup=False)
+        raise typer.Exit(EXIT_ERROR) from None
 
 
 def _safe_stdout() -> None:
