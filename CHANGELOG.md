@@ -11,10 +11,11 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ### Fixed
 
-- `discover` and `scan --all` now find Claude Desktop servers on Windows when the app is
-  installed as a Windows package (MSIX). 0.1.0 and 0.1.1 looked only in `%APPDATA%\Claude`
-  and could report 0 servers without a warning. All known folders are read, because the file
-  in use depends on the version and the install.
+- `discover` and `scan --all` now find Claude Desktop servers when the app does not use the
+  standard `Claude` folder: on Windows package (MSIX) installs, in third-party (3P) mode on any
+  system, and when `CLAUDE_USER_DATA_DIR` is set. 0.1.0 and 0.1.1 looked only in the standard
+  folder and could report 0 servers without a warning. All known folders are read, because the
+  file in use depends on the version and the install.
 - `scan --all` now prints the warnings from `discover`, for example about a config file that
   is not valid JSON. Before, such a file was left out without a message.
 - An empty config file is reported as a file without servers, not as broken JSON.
