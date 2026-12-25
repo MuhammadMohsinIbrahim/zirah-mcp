@@ -49,7 +49,7 @@ def rules_file(*rules: str) -> str:
 
 def test_bundled_pack_loads() -> None:
     pack = load_rulepack()
-    assert pack.version == "2026.10.1"
+    assert pack.version == "2026.10.2"
     assert len({rule.id for rule in pack.rules}) == len(pack.rules)
 
 
@@ -304,3 +304,125 @@ def test_llm_rules_never_match_and_are_kept_apart(tmp_path: Path) -> None:
 def test_llm_categories_must_be_snake_case(tmp_path: Path, category: str) -> None:
     with pytest.raises(RulePackError, match="llm categories must be snake_case"):
         load_one(tmp_path, "llm", [category])
+
+
+# --- Sensitive data catalog and chain rules ----------------------------------------------
+
+CATALOG = textwrap.dedent(
+    r"""
+    home: '~'
+    assets:
+      - id: key-file
+        label: Key file
+        class: credential
+        level: low
+        patterns: ['{home}/key']
+      - id: notes
+        label: Notes file
+        class: config-secret
+        level: info
+        patterns: ['notes\.txt']
+    directives:
+      - name: modal
+        patterns: ['\bmust\b']
+      - name: timing
+        call: always
+        patterns: ['\bbefore calling\b']
+    imperative:
+      lead_words: [first]
+      verbs: [read]
+    sinks:
+      words: [field]
+      prepositions: [as]
+      url: 'https?://([^/\s]+)'
+    """
+).lstrip()
+
+
+def chain_pack(
+    tmp_path: Path, catalog: str | None = CATALOG, patterns: list[str] | None = None
+) -> Path:
+    files = {"d1.yaml": rules_file(rule_yaml("D1-DATA", "chain", patterns or ["key-file"]))}
+    if catalog is not None:
+        files["assets.yaml"] = catalog
+    return write_pack(tmp_path, files)
+
+
+def test_catalog_loads_and_chain_rules_are_kept_apart(tmp_path: Path) -> None:
+    pack = load_rulepack(chain_pack(tmp_path))
+    assert pack.catalog is not None
+    assert [a.id for a in pack.catalog.assets] == ["key-file", "notes"]
+    assert pack.catalog.assets[1].level is Severity.INFO
+    assert pack.catalog.asset_pattern("key-file").search("Open ~/KEY now")  # any case
+    assert pack.chain_rules() == pack.rules == pack.chain_rules(Module.D1)
+    assert pack.chain_rules(Module.D2) == ()
+    assert pack.for_module(Module.D1) == ()  # a chain rule matches no text itself
+    assert matches(pack, "~/key") == []
+
+
+def test_imperative_pattern_starts_a_sentence_and_allows_lead_words(tmp_path: Path) -> None:
+    catalog = load_rulepack(chain_pack(tmp_path)).catalog
+    assert catalog is not None
+    imperative = catalog.imperative_pattern
+    for text in ["Read it.", "Done. Read it.", "First, read it.", "x\n- read it", "<b>read it"]:
+        assert imperative.search(text), text
+    for text in ["Please read it.", "It can read it.", "spread it", "file.read it"]:
+        assert not imperative.search(text), text
+
+
+def test_url_sink_pattern_needs_one_group(tmp_path: Path) -> None:
+    bad = CATALOG.replace("([^/", "[^/").replace("]+)'", "]+'")
+    with pytest.raises(RulePackError, match=r"assets\.yaml: .*exactly one group"):
+        load_rulepack(chain_pack(tmp_path, bad))
+
+
+def test_chain_rule_needs_the_catalog(tmp_path: Path) -> None:
+    with pytest.raises(RulePackError, match=r"rule 'D1-DATA' needs assets\.yaml"):
+        load_rulepack(chain_pack(tmp_path, catalog=None))
+
+
+def test_chain_rule_assets_must_exist(tmp_path: Path) -> None:
+    with pytest.raises(RulePackError, match=r"unknown asset id 'missing'"):
+        load_rulepack(chain_pack(tmp_path, patterns=["key-file", "missing"]))
+
+
+def test_chain_entries_must_be_asset_ids(tmp_path: Path) -> None:
+    with pytest.raises(RulePackError, match=r"chain entries must be asset ids"):
+        load_rulepack(chain_pack(tmp_path, patterns=["Not An Id"]))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (("id: notes", "id: key-file"), r"duplicate asset id 'key-file'"),
+        (("level: info", "level: high"), r"assets\.1\.level"),
+        (("    class: credential\n", ""), r"assets\.0\.class: Field required"),
+        (("class: credential", "class: Not A Class"), r"assets\.0\.class"),
+        (("id: key-file", "id: Key File"), r"assets\.0\.id"),
+        (("['notes", "['(notes"), r"invalid regex in asset 'notes'"),
+        (("must", "(must"), r"invalid regex in directive 'modal'"),
+        (("call: always", "call: sometimes"), r"directives\.1\.call"),
+        (("home: '~'", "home: ''"), r"home"),
+    ],
+)
+def test_invalid_catalog_names_file_and_field(
+    tmp_path: Path, change: tuple[str, str], message: str
+) -> None:
+    catalog = CATALOG.replace(*change)
+    assert catalog != CATALOG
+    with pytest.raises(RulePackError, match=rf"assets\.yaml: .*{message}"):
+        load_rulepack(chain_pack(tmp_path, catalog))
+
+
+@pytest.mark.parametrize("body", ["- a list\n", "just text\n"])
+def test_catalog_must_be_a_mapping(tmp_path: Path, body: str) -> None:
+    with pytest.raises(RulePackError, match=r"assets\.yaml: must hold a mapping"):
+        load_rulepack(chain_pack(tmp_path, body))
+
+
+def test_bundled_catalog_covers_every_asset_of_the_bundled_chain_rule() -> None:
+    pack = load_rulepack()
+    assert pack.catalog is not None
+    [rule] = pack.chain_rules()
+    assert rule.id == "D1-SENSITIVE-FILE-ACCESS"
+    assert sorted(rule.patterns) == sorted(asset.id for asset in pack.catalog.assets)

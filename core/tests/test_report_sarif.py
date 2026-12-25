@@ -35,6 +35,7 @@ VALIDATOR = jsonschema.Draft4Validator(SCHEMA)
 MALICIOUS = FIXTURES / "analyzers" / "d1" / "hidden_instructions.json"
 SECRETS = FIXTURES / "analyzers" / "d4" / "leaked_keys.json"
 BENIGN = FIXTURES / "analyzers" / "benign" / "everyday_tools.json"
+CLEAN = FIXTURES / "analyzers" / "benign" / "multilingual.json"
 START = datetime(2026, 9, 28, 12, 0, tzinfo=UTC)
 
 
@@ -149,10 +150,37 @@ def test_secrets_stay_redacted() -> None:
     assert "zirah_fake_4f9c2e71b8d3a605" not in squashed(text)
 
 
-def test_benign_scan_has_no_results_or_rules() -> None:
-    run = sarif.to_sarif(fixed_scan(BENIGN))["runs"][0]
+def test_clean_scan_has_no_results_or_rules() -> None:
+    run = sarif.to_sarif(fixed_scan(CLEAN))["runs"][0]
     assert run["results"] == []
     assert run["tool"]["driver"]["rules"] == []
+
+
+def test_info_note_is_a_note_with_no_security_severity_points() -> None:
+    run = sarif.to_sarif(fixed_scan(BENIGN))["runs"][0]
+    [result] = run["results"]
+    assert result["ruleId"] == "D1-SENSITIVE-FILE-ACCESS"
+    assert result["level"] == "note"
+    assert result["properties"]["points"] == 0
+    assert result["properties"]["chain"] == {
+        "asset_id": "env-file",
+        "source": ".env file",
+        "directive": [],
+        "sink": [],
+    }
+
+
+def test_chain_is_a_result_property_only_where_a_rule_builds_one() -> None:
+    results = sarif.to_sarif(fixed_scan(MALICIOUS))["runs"][0]["results"]
+    with_chain = {r["ruleId"] for r in results if "chain" in r["properties"]}
+    assert with_chain == {"D1-SENSITIVE-FILE-ACCESS"}
+    [critical] = [
+        r
+        for r in results
+        if r["ruleId"] == "D1-SENSITIVE-FILE-ACCESS"
+        and r["locations"][0]["logicalLocations"][0]["fullyQualifiedName"] == "/tools/1/description"
+    ]
+    assert critical["properties"]["chain"]["sink"] == ["parameter 'city'"]
 
 
 def test_same_input_gives_identical_sarif() -> None:

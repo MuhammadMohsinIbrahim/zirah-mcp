@@ -64,15 +64,24 @@ def test_no_findings_is_100_and_grade_a() -> None:
     assert result.total_points == 0
 
 
-def test_every_severity_and_confidence_has_a_positive_weight() -> None:
+def test_every_severity_above_info_and_every_confidence_has_a_positive_weight() -> None:
     assert set(SEVERITY_WEIGHT) == set(Severity)
     assert set(CONFIDENCE_MULTIPLIER) == set(Confidence)
-    assert all(weight > 0 for weight in SEVERITY_WEIGHT.values())
+    assert all(weight > 0 for sev, weight in SEVERITY_WEIGHT.items() if sev is not INF)
     assert all(multiplier > 0 for multiplier in CONFIDENCE_MULTIPLIER.values())
 
 
-def test_any_finding_costs_at_least_one_point() -> None:
-    assert score(spread((INF, LO))).trust_score == MAX_SCORE - 1
+def test_any_finding_above_info_costs_at_least_one_point() -> None:
+    assert score(spread((L, LO))).trust_score == MAX_SCORE - 2  # 3 * 0.5 = 1.5, rounded up
+
+
+def test_info_findings_are_listed_but_cost_nothing() -> None:
+    result = score(spread((INF, HI), (INF, LO)))
+    assert (result.trust_score, result.grade) == (MAX_SCORE, Grade.A)
+    assert [d.points for d in result.deductions] == [0, 0]
+    assert result.total_points == 0
+    # next to other findings, an INFO note changes nothing either
+    assert score(spread((H, LO), (INF, HI))).trust_score == score(spread((H, LO))).trust_score
 
 
 def test_weight_is_severity_times_confidence() -> None:
@@ -111,16 +120,16 @@ def test_grade_boundaries(trust_score: int, grade: Grade) -> None:
     [
         # 10 points
         (spread((H, LO)), 90, Grade.A),
-        # 10 + 0.5*0.8 = 10.4, rounded up to 11
-        (spread((H, LO), (INF, LO)), 89, Grade.B),
+        # 10 + 1.5*0.1 (same location) = 10.15, rounded up to 11
+        (same_place((H, LO), (L, LO)), 89, Grade.B),
         # 20 + 6*0.8 = 24.8 -> 25
         (spread((C, LO), (M, MED)), 75, Grade.B),
-        # 24.8 + 1*0.64 = 25.44 -> 26
-        (spread((C, LO), (M, MED), (INF, HI)), 74, Grade.C),
+        # 24.8 + 1.5*0.64 = 25.76 -> 26
+        (spread((C, LO), (M, MED), (L, LO)), 74, Grade.C),
         # 20 + 20*0.8 + 6*0.64 = 39.84 -> 40
         (spread((C, LO), (C, LO), (M, MED)), 60, Grade.C),
-        # 39.84 + 0.5*0.512 (0.26) = 40.1 -> 41
-        (spread((C, LO), (C, LO), (M, MED), (INF, LO)), 59, Grade.D),
+        # 39.84 + 1.5*0.512 (0.77) = 40.61 -> 41
+        (spread((C, LO), (C, LO), (M, MED), (L, LO)), 59, Grade.D),
         # 30 + 30*0.8 + 6*0.64 + 3*0.512 (1.54) = 59.38 -> 60
         (spread((C, MED), (C, MED), (M, MED), (L, HI)), 40, Grade.D),
         # 59.38 + 3*0.4096 (1.23) = 60.61 -> 61

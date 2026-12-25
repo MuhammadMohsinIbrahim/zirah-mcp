@@ -21,12 +21,14 @@ from zirah.report.common import (
     SAME_TEXT,
     LocationGroup,
     cap_explanation,
+    chain_text,
     describe_location,
     display_snippet,
     escape_text,
     group_by_location,
     one_line,
     score_formula,
+    score_text,
     severity_counts,
     target_label,
 )
@@ -95,7 +97,7 @@ def _header(scan: Scan) -> RenderableType:
     lines.append("\n")
     lines.append(f" Grade {result.grade} ", style=GRADE_STYLE[result.grade])
     lines.append("  Trust score ", style="bold")
-    lines.append(f"{result.trust_score}/100\n", style="bold")
+    lines.append(score_text(result) + "\n", style="bold")
     if result.findings:
         lines.append(GRADE_MEANING[result.grade] + "\n")
 
@@ -142,6 +144,9 @@ def _location(scan: Scan, group: LocationGroup) -> RenderableType:
         else:
             body.append(snippet + "\n", style="italic")
         previous = snippet
+        chain = chain_text(finding)
+        if chain:
+            body.append(chain + "\n", style="dim")
         body.append("Fix: ", style="green")
         body.append(one_line(escape_text(finding.remediation)))
         rows.add_row(Text(finding.severity.upper(), style=SEVERITY_STYLE[finding.severity]), body)

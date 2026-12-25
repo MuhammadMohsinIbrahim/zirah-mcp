@@ -8,7 +8,7 @@ from rich.console import Console, Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
-from zirah.report.common import escape_text, severity_counts, shorten
+from zirah.report.common import escape_text, score_text, severity_counts, shorten
 from zirah.report.discover import CLIENT_NAMES, COMMAND_CHARS
 from zirah.report.terminal import GRADE_STYLE, REPORT_WIDTH, SEVERITY_STYLE
 from zirah.scan import SessionEntry, SessionScan
@@ -71,7 +71,7 @@ def _row(entry: SessionEntry) -> list[Text]:
     result = entry.scan.result
     verdict = Text()
     verdict.append(f" {result.grade} ", style=GRADE_STYLE[result.grade])
-    verdict.append(f" {result.trust_score}/100")
+    verdict.append(f" {score_text(result)}")
     if not entry.scan.complete:
         verdict.append(" (incomplete)", style="yellow")
     findings = Text()

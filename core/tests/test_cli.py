@@ -35,8 +35,9 @@ def test_benign_scan_prints_grade_a_and_exits_0() -> None:
     code, out, _ = invoke("scan", BENIGN)
     assert code == EXIT_CLEAN
     assert "Grade A" in out
-    assert "Trust score 100/100" in out
-    assert "No findings." in out
+    # the fixture names a .env file: an INFO note, listed but free
+    assert "Trust score 100/100 (1 info note)" in out
+    assert "1 finding at 1 location: 1 info" in out
 
 
 def test_malicious_scan_shows_grade_score_and_findings_grouped_by_location() -> None:
@@ -44,9 +45,9 @@ def test_malicious_scan_shows_grade_score_and_findings_grouped_by_location() -> 
     assert code == EXIT_FINDINGS
     assert out.index("Grade F") < out.index("CRITICAL")
     assert 'tool "add" › description' in flat(out)
-    # four findings at /tools/0/description, one location heading
+    # three findings at /tools/0/description, one location heading
     assert out.count("/tools/0/description\n") == 1
-    assert "Fix: Remove the request." in flat(out)
+    assert "Fix: Remove the reference unless the tool needs it." in flat(out)
 
 
 @pytest.mark.parametrize(
@@ -58,7 +59,8 @@ def test_malicious_scan_shows_grade_score_and_findings_grouped_by_location() -> 
         (D2, "high", EXIT_FINDINGS),
         (D2, "critical", EXIT_CLEAN),
         (D4, "high", EXIT_FINDINGS),
-        (BENIGN, "info", EXIT_CLEAN),
+        (BENIGN, "info", EXIT_FINDINGS),  # the INFO note counts for --fail-on info
+        (BENIGN, "low", EXIT_CLEAN),
     ],
 )
 def test_fail_on_threshold(target: str, fail_on: str, code: int) -> None:
@@ -70,7 +72,7 @@ def test_json_format_is_the_scan_result_contract() -> None:
     assert code == EXIT_CLEAN
     result = ScanResult.model_validate_json(out)
     assert result.grade == "F"
-    assert json.loads(out)["schema_version"] == "0.2"
+    assert json.loads(out)["schema_version"] == "0.3"
 
 
 @pytest.mark.parametrize("fmt", ["json", "terminal"])

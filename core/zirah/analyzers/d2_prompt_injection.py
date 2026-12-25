@@ -13,6 +13,7 @@ from zirah.models import Finding, Manifest, Module
 class PromptInjection(RuleAnalyzer):
     name = "d2-prompt-injection"
     module = Module.D2
+    match_nfkc = True
 
     def analyze(self, manifest: Manifest, ctx: ScanContext) -> list[Finding]:
         return self.match_rules(manifest, ctx)

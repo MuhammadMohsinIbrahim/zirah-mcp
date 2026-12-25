@@ -7,7 +7,8 @@ use of it.
 
 - **No telemetry, analytics or crash reporting.** Zirah never phones home.
 - **No account and no cloud service.** There is no Zirah server that receives anything.
-- **No upload path.** Reports are printed or written only to the file you name with `-o`.
+- **No upload path for reports.** Reports are printed or written only to the file you name
+  with `-o`.
 
 ## When Zirah uses the network
 

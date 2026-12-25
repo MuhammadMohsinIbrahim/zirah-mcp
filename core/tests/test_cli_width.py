@@ -55,8 +55,7 @@ def test_benign_scan(width: int) -> None:
     assert_fits(out, width)
     text = flat(out)
     assert "Grade A" in text
-    assert "Trust score 100/100" in text
-    assert "No findings." in text
+    assert "Trust score 100/100 (1 info note)" in text
 
 
 def test_malicious_scan(width: int) -> None:
@@ -67,7 +66,7 @@ def test_malicious_scan(width: int) -> None:
     assert "Grade F" in text
     assert text.index("Grade F") < text.index("CRITICAL")
     assert 'tool "add" › description' in text
-    assert "Fix: Remove the request." in text
+    assert "Fix: Remove the reference unless the tool needs it." in text
 
 
 def test_secrets_stay_redacted(width: int) -> None:

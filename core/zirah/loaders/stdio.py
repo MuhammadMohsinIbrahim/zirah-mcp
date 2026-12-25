@@ -34,10 +34,11 @@ from zirah.loaders.static import parse_manifest
 from zirah.models import Target, TargetKind
 
 EXEC_WARNING: Final = (
-    "This runs the server's code on your machine with your user permissions. "
-    "Prefer --docker or a static manifest."
+    "This runs the server command on this machine with your user permissions. "
+    "Use it only for servers you trust, or inside a throwaway VM or container."
 )
-"""The host-execution warning from SPEC section 4.3."""
+"""The host-execution warning from SPEC section 4.3. It names no option this release does not
+have (the --docker runner is planned for v0.2)."""
 
 KILL_TIMEOUT_S: Final = 5.0
 """Longest wait for the process tree to die after it was told to."""

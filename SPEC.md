@@ -112,17 +112,20 @@ Everything depends on this; it lives in `core/zirah/models.py`.
 ```
 Finding     { id, module (D1..D14), rule_id, severity, confidence, owasp[1..],
               title, evidence {location, snippet≤2000 chars}, remediation,
-              engine (static|llm|dynamic) }
+              engine (static|llm|dynamic),
+              chain {asset_id, source, directive[], sink[]} | null }
 ScanResult  { schema_version, target, manifest_sha256, zirah_version, rulepack_version,
-              findings[], trust_score (0–100, 100 = no findings), grade (A–F),
+              findings[], trust_score (0–100, 100 = no findings above INFO), grade (A–F),
               started_at, finished_at, engines_used[],
               llm {provider, model, prompt_sha256, temperature} | null,
               score_breakdown {deductions[], total_points, deducted_points,
                                uncapped_score, cap} | null,
-              signature }                                  (schema_version "0.2")
+              signature }                                  (schema_version "0.3")
 ScanSession { results[] }                                   (v0.1, for scan --all)
 ```
-**Trust score:** 0–100, where 100 means no findings. Grades: **A ≥ 90, B ≥ 75, C ≥ 60, D ≥ 40, F < 40**. Thresholds and weights are defined in `scoring.py` only.
+**Trust score:** 0–100, where 100 means no findings above INFO. INFO findings are notes: they are listed and cost no points. Grades: **A ≥ 90, B ≥ 75, C ≥ 60, D ≥ 40, F < 40**. Thresholds and weights are defined in `scoring.py` only.
+
+**Evidence chain:** `D1-SENSITIVE-FILE-ACCESS` starts from the data, not from a verb. Its `chain` records the asset named in the text (source, from `rules/assets.yaml`), the markers that tell the model to act (directive) and the places the data could go (sink). Source only gives the asset's level (INFO or LOW), two signals give HIGH, all three give CRITICAL.
 
 **Added in v0.3 with `attest.py`** (not before): `key_id` and `attestation_level: self | registry`. The LLM prompt hash and temperature are already recorded in `llm` since v0.1 (temperature is 0, or `null` for models that accept no sampling parameters).
 
@@ -131,7 +134,7 @@ ScanSession { results[] }                                   (v0.1, for scan --al
 | Mode | Release | Isolation | Use |
 |---|---|---|---|
 | Static manifest / downloaded source | v0.1 / v0.2 | none needed: nothing executes | Default and preferred |
-| `--allow-exec` (stdio) | v0.1 | **none**: runs on the host with the user's permissions | Required flag; prints a red warning: *"This runs the server's code on your machine with your user permissions. Prefer --docker or a static manifest."* |
+| `--allow-exec` (stdio) | v0.1 | **none**: runs on the host with the user's permissions | Required flag; prints a red warning: *"This runs the server command on this machine with your user permissions. Use it only for servers you trust, or inside a throwaway VM or container."* |
 | `--docker` | v0.2 | container, no host mounts, read-only fs; no canaries, no egress capture | Safer manifest extraction for stdio servers |
 | `--detonate` (sandbox) | v0.4 | full sandbox (below) with canaries + mitmproxy | D8, D9, D6-dynamic |
 

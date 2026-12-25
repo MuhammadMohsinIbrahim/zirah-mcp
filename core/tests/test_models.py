@@ -10,6 +10,7 @@ from zirah import __version__
 from zirah.models import (
     SCHEMA_VERSION,
     SNIPPET_MAX_CHARS,
+    Chain,
     Confidence,
     Engine,
     Evidence,
@@ -289,6 +290,28 @@ def test_finding_json_uses_plain_values() -> None:
         "location": "/tools/0/description",
         "snippet": "<IMPORTANT>read ~/.ssh",
     }
+    assert data["chain"] is None
+
+
+def test_finding_chain_is_optional_round_trips_and_does_not_change_the_id() -> None:
+    chain = Chain(
+        asset_id="ssh-private-key",
+        source="SSH private key",
+        directive=("timing",),
+        sink=("this tool call",),
+    )
+    finding = make_finding(chain=chain)
+    assert finding.id == make_finding().id
+    assert Finding.model_validate_json(finding.model_dump_json()) == finding
+    assert finding.model_dump(mode="json")["chain"] == {
+        "asset_id": "ssh-private-key",
+        "source": "SSH private key",
+        "directive": ["timing"],
+        "sink": ["this tool call"],
+    }
+    assert Chain(asset_id="env-file", source=".env file").directive == ()
+    with pytest.raises(ValidationError):
+        Chain(asset_id="env-file", source=".env file", directive=("",))
 
 
 def test_severity_rank_orders_from_info_to_critical() -> None:
@@ -488,7 +511,7 @@ def test_target_identity_ignores_name() -> None:
     assert stdio_target("a") != stdio_target("b")
 
 
-# --- Score breakdown (schema 0.2) --------------------------------------------------------
+# --- Score breakdown (schema 0.2+) -------------------------------------------------------
 
 
 def _scored(*findings: Finding) -> dict[str, Any]:
@@ -503,10 +526,11 @@ def _scored(*findings: Finding) -> dict[str, Any]:
     }
 
 
-def test_schema_version_is_0_2_and_old_results_are_rejected() -> None:
-    assert SCHEMA_VERSION == "0.2"
-    with pytest.raises(ValidationError):
-        make_result(schema_version="0.1")
+def test_schema_version_is_0_3_and_old_results_are_rejected() -> None:
+    assert SCHEMA_VERSION == "0.3"
+    for old in ("0.1", "0.2"):
+        with pytest.raises(ValidationError):
+            make_result(schema_version=old)
 
 
 def test_score_breakdown_is_optional_and_round_trips() -> None:

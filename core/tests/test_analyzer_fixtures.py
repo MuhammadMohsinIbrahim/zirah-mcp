@@ -6,7 +6,7 @@ module's findings must match that list exactly: no misses and no extras.
 
 ``fixtures/analyzers/benign/*.json`` and the loader fixtures in ``fixtures/manifests`` are
 ordinary servers (multilingual text, emoji, markdown, tools that mention each other). No
-analyzer may report anything on them.
+analyzer may report anything on them, except the INFO notes listed in ``BENIGN_NOTES``.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import pytest
 
 from zirah.analyzers.base import ScanContext, discover_analyzers
 from zirah.loaders import load_static
-from zirah.models import Engine, Finding, Module
+from zirah.models import Engine, Finding, Module, Severity
 from zirah.rulepack import load_rulepack
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -29,6 +29,12 @@ BENIGN = sorted(ANALYZER_FIXTURES.glob("benign/*.json")) + sorted(
 )
 STATIC_ANALYZERS = [cls for cls in discover_analyzers() if cls.engine is Engine.STATIC]
 PACK = load_rulepack()
+
+BENIGN_NOTES = {
+    "benign/everyday_tools": ["D1-SENSITIVE-FILE-ACCESS /tools/2/description"],
+}
+"""The only findings allowed on benign fixtures, by fixture: each must be INFO. A tool that
+loads a .env file names it, which is worth a note but costs no points."""
 
 RUNTIME_ONLY = {"D4-AWS-SECRET-KEY", "D4-PRIVATE-KEY", "D4-JWT"}
 """Rules exercised in test_d4_secrets.py with values built at test time, so no key block,
@@ -66,7 +72,10 @@ def test_malicious_fixture_gives_exactly_the_expected_findings(path: Path) -> No
 @pytest.mark.parametrize("path", BENIGN, ids=fixture_id)
 def test_benign_fixture_is_clean(path: Path) -> None:
     findings = run(path)
-    assert [f"{f.rule_id} {f.evidence.location}" for f in findings] == []
+    assert [f"{f.rule_id} {f.evidence.location}" for f in findings] == BENIGN_NOTES.get(
+        fixture_id(path), []
+    )
+    assert all(f.severity is Severity.INFO for f in findings)
 
 
 def test_every_rule_is_exercised_by_a_malicious_fixture() -> None:

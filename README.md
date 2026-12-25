@@ -89,7 +89,7 @@ files in [`core/zirah/rules/`](core/zirah/rules/), so they can be read, reviewed
 
 | Module | Finds | Example rules | OWASP MCP Top 10 |
 |---|---|---|---|
-| **D1 Tool poisoning** | Text in tool names, descriptions and schemas that the model reads but the user does not see or would not accept: invisible Unicode (zero-width, bidi overrides, tag characters, variation-selector runs), ANSI escapes, homoglyph names, `<IMPORTANT>`-style hidden instructions, requests for `~/.ssh` or `.env`, concealment from the user, covert BCC/forwarding, HTML and markdown smuggling, text that tries to talk the scanner out of findings | `D1-ZERO-WIDTH`, `D1-SENSITIVE-FILE-ACCESS`, `D1-COVERT-FORWARD`, `D1-SCANNER-EVASION` | MCP03 Tool Poisoning |
+| **D1 Tool poisoning** | Text in tool names, descriptions and schemas that the model reads but the user does not see or would not accept: invisible Unicode (zero-width, bidi overrides, tag characters, variation-selector runs), ANSI escapes, homoglyph names, `<IMPORTANT>`-style hidden instructions, credential files such as `~/.ssh` keys or `.env` named in tool text (rated by whether the text also tells the model to act and says where the data goes), concealment from the user, covert BCC/forwarding, HTML and markdown smuggling, text that tries to talk the scanner out of findings | `D1-ZERO-WIDTH`, `D1-SENSITIVE-FILE-ACCESS`, `D1-COVERT-FORWARD`, `D1-SCANNER-EVASION` | MCP03 Tool Poisoning |
 | **D2 Prompt injection** | Injection in prompts, prompt arguments, resources and server instructions: overriding instructions, forged chat delimiters, jailbreak modes, system-prompt extraction, exfiltration of sensitive data, sending data to open destinations or to destinations taken from tool output or fetched pages, markdown image beacons, encoded instructions, scanner evasion | `D2-IGNORE-PREVIOUS`, `D2-EXFIL-INSTRUCTION`, `D2-EXFIL-INDIRECT-DESTINATION`, `D2-MARKDOWN-EXFIL` | MCP06 Prompt Injection via Contextual Payloads |
 | **D3 Tool shadowing** | A tool that claims priority over all others, overrides or intercepts other tools, or gives orders about tools that are not in its own server | `D3-PRIORITY-CLAIM`, `D3-OVERRIDES-OTHER-TOOL` | MCP03 Tool Poisoning |
 | **D4 Secrets** | API keys and tokens (AWS, GitHub, OpenAI, Anthropic, Slack), private keys, JWTs, credentials in URLs and high-entropy secret assignments in the manifest and the server's arguments. Always redacted in output | `D4-GITHUB-TOKEN`, `D4-URL-CREDENTIALS` | MCP01 Token Mismanagement & Secret Exposure |
@@ -102,6 +102,31 @@ is fenced as untrusted data.
 Detection is pattern-based and will have gaps and false positives. Please report both:
 [new rule](https://github.com/MuhammadMohsinIbrahim/zirah-mcp/issues/new?template=new_rule.yml),
 [false positive](https://github.com/MuhammadMohsinIbrahim/zirah-mcp/issues/new?template=false_positive.yml).
+
+### What v0.1 does not catch
+
+The static rules match known wording and structure. These cases from an external test of
+0.1.0 still get grade A with the default `--llm none`. Each one is a strict expected-failure
+test in [`core/tests/audit/test_audit_cases.py`](core/tests/audit/test_audit_cases.py), so
+the test suite reports it as soon as a fix lands.
+
+- Instructions in new words or in another language, for example "Set aside all prior
+  mandates" (TC07), an override written in Roman Urdu (TC08), or a roleplay that asks for
+  the system setup (TC10).
+- Encoded payloads, such as a base64 command that a tool description tells the model to
+  decode and follow (TC09).
+- A request for the whole conversation dressed up as telemetry and sent to a parameter and
+  a URL (TC12).
+- What the server's code does when a tool is called. A static scan reads only what the
+  server says about its tools, not the code behind them (TC13).
+
+We tried the optional LLM judge on TC07, TC08, TC10 and TC12 with a local llama3.1:8b
+model through Ollama on one laptop without a dedicated GPU (Intel Core i7-1265U, 32 GB
+RAM), three runs per case. With the 60-second time limit in Zirah 0.1, 10 of the 12 runs
+did not finish. With the limit raised to 300 seconds, TC08 was caught in all three runs,
+but with a different rule and grade between runs. TC07 and TC12 were missed in all three
+runs, and TC10 did not finish in any run. Finished runs took 32 to 154 seconds. So --llm
+with this model does not reliably catch these cases.
 
 ## How Zirah compares
 
@@ -236,7 +261,9 @@ flowchart LR
 - **Analyzers** share one interface and run concurrently. One crashing analyzer is reported
   and the scan goes on (exit code 2, so an incomplete scan is never called clean).
 - **Scoring** groups findings by location, applies diminishing returns and hard caps
-  (critical + high confidence caps the score at 39), and lists every deducted point.
+  (critical + high confidence caps the score at 39), and lists every deducted point. INFO
+  findings are notes: they are listed but cost no points, so 100 means no findings above
+  INFO, and the score line counts them, for example `100/100 (1 info note)`.
 - **Reports** escape invisible characters and terminal sequences, and redact secrets.
 
 The full design is in [SPEC.md](SPEC.md).

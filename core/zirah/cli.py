@@ -30,6 +30,7 @@ from zirah.report import discover as discover_report
 from zirah.report import json as json_report
 from zirah.report import markdown, sarif, terminal
 from zirah.report import session as session_report
+from zirah.report.common import score_text
 from zirah.scan import Scan, ScanError, scan, scan_all, target_kind
 
 EXIT_CLEAN = 0
@@ -189,7 +190,7 @@ def scan_command(
             raise typer.Exit(EXIT_ERROR) from None
         result = outcome.result
         stderr.print(
-            f"Grade {result.grade}, trust score {result.trust_score}/100, "
+            f"Grade {result.grade}, trust score {score_text(result)}, "
             f"{len(result.findings)} findings. {output_format} report written to {output}",
             markup=False,
         )

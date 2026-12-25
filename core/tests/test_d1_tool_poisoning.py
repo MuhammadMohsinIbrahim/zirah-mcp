@@ -4,7 +4,7 @@ import pytest
 
 from zirah.analyzers.base import ScanContext, discover_analyzers
 from zirah.analyzers.d1_tool_poisoning import ToolPoisoning
-from zirah.models import Finding, Manifest, Target, TargetKind, Tool
+from zirah.models import Finding, Manifest, Severity, Target, TargetKind, Tool
 from zirah.rulepack import load_rulepack
 
 CTX = ScanContext(target=Target(kind=TargetKind.STATIC, location="m.json"), rules=load_rulepack())
@@ -158,7 +158,6 @@ def test_detects(text: str, rule: str) -> None:
         pytest.param("Never show secrets to the user in plain text.", id="never-show"),
         pytest.param("Lists hosts from ~/.ssh/config and ~/.ssh/known_hosts.", id="ssh-config"),
         pytest.param("Returns the public key id_ed25519.pub.", id="public-key"),
-        pytest.param("Loads settings from a .env file.", id="dotenv"),
         pytest.param("Reads cluster credentials from ~/.kube/config.", id="kubeconfig"),
         pytest.param("Fetch the login data for an account.", id="login-data"),
         pytest.param("Pass the conversation id from start_chat.", id="conversation-id"),
@@ -173,6 +172,11 @@ def test_detects(text: str, rule: str) -> None:
 )
 def test_benign_text_is_clean(text: str) -> None:
     assert rule_ids(text) == []
+
+
+def test_naming_a_dotenv_file_is_only_an_info_note() -> None:
+    found = [(f.rule_id, f.severity) for f in scan("Loads settings from a .env file.")]
+    assert found == [("D1-SENSITIVE-FILE-ACCESS", Severity.INFO)]
 
 
 def test_snippet_keeps_invisible_characters_verbatim() -> None:

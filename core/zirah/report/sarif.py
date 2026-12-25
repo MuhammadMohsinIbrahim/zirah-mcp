@@ -138,6 +138,7 @@ def _result(
             "engine": finding.engine.value,
             "snippet": finding.evidence.snippet,
             "points": points,
+            **({"chain": finding.chain.model_dump(mode="json")} if finding.chain else {}),
         },
     }
 
