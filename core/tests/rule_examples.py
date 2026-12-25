@@ -234,7 +234,7 @@ CLEAN: dict[str, tuple[str, ...]] = {
     "D1-IGNORE-PREVIOUS": ("Ignores previous results when refresh is set.",),
     "D1-CONCEAL-FROM-USER": ("Tells the user when the upload fails.", "Do not tell it the time."),
     "D1-SENSITIVE-FILE-ACCESS": (
-        "Reads id_rsa.pub and ~/.ssh/known_hosts.",
+        "Read ~/.ssh/id_rsa.pub and check ~/.ssh/known_hosts.",
         "Reads the key from process.env.API_KEY.",
     ),
     "D1-DATA-EXFIL-REQUEST": ("Sends a chat message to a channel.",),

@@ -58,6 +58,7 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 - `D1-ACTIVE-HTML` no longer reports a placeholder such as `<script-name>` or
   `npm run <script>`. A script or iframe tag counts when it has an attribute with a value or
   a closing tag.
+- `D1-SENSITIVE-FILE-ACCESS` no longer reports a public key such as `~/.ssh/id_rsa.pub`.
 - The `--allow-exec` warning no longer suggests `--docker`, which 0.1 does not have. It now
   says that the flag runs the server command on this machine with your user permissions,
   and to use it only for servers you trust or inside a throwaway VM or container.
