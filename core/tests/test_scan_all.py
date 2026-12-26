@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import json
 import sys
-import threading
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
 
 import pytest
 from conftest import flat, squashed
+from fake_mcp import FakeMcp, HttpServer
 from typer.testing import CliRunner
 
 from zirah import scan as scan_mod
@@ -28,51 +26,19 @@ SERVER = str(Path(__file__).parent / "fixtures" / "servers" / "fake_mcp_server.p
 TOKEN = "ghp_" + "Zf7a9c1e2b4d6" * 3
 
 
-class JsonMcp(BaseHTTPRequestHandler):
-    """A tiny Streamable HTTP MCP server (2025 era) with one clean tool."""
-
-    def log_message(self, *args: Any) -> None:
-        pass
-
-    def do_POST(self) -> None:
-        message = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        if "id" not in message:
-            self.send_response(202)
-            self.end_headers()
-            return
-        method = message["method"]
-        if method == "initialize":
-            result: dict[str, Any] = {
-                "protocolVersion": "2025-11-25",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "remote-clean", "version": "1"},
-            }
-            body = {"jsonrpc": "2.0", "id": message["id"], "result": result}
-        elif method == "tools/list":
-            tools = [{"name": "time", "description": "Returns the time.", "inputSchema": {}}]
-            body = {"jsonrpc": "2.0", "id": message["id"], "result": {"tools": tools}}
-        else:
-            body = {
-                "jsonrpc": "2.0",
-                "id": message["id"],
-                "error": {"code": -32601, "message": "x"},
-            }
-        data = json.dumps(body).encode()
-        self.send_response(200)
-        self.send_header("content-type", "application/json")
-        self.send_header("content-length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+CLEAN_MCP = FakeMcp(
+    {"tools": [{"name": "time", "description": "Returns the time.", "inputSchema": {}}]},
+    name="remote-clean",
+    protocol="2025-11-25",
+)
 
 
 @pytest.fixture
 def remote() -> Iterator[str]:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), JsonMcp)
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_address[1]}/mcp"
-    server.shutdown()
-    server.server_close()
+    server = HttpServer(CLEAN_MCP)
+    server.start()
+    yield f"{server.url}/mcp"
+    server.stop()
 
 
 def stdio(name: str, client: str = "cursor", *extra: str, **env: str) -> DiscoveredServer:

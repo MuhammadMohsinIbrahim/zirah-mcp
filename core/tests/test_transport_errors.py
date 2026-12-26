@@ -13,7 +13,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
@@ -21,6 +20,7 @@ from typing import Any, cast
 
 import httpx
 import pytest
+from fake_mcp import Answer, FakeMcp, FakeSse, streamable
 
 from zirah.loaders import LoaderError, http, mcp_client, stdio
 from zirah.loaders.http import SseTransport, load_http
@@ -29,34 +29,12 @@ from zirah.loaders.stdio import StdioTransport, kill_process_tree, load_stdio
 URL = "http://mcp.example.invalid/mcp"
 SSE_URL = "http://mcp.example.invalid/sse"
 TOOLS = [{"name": "add", "description": "Adds two numbers.", "inputSchema": {"type": "object"}}]
-
-Answer = Callable[[dict[str, Any]], httpx.Response]
+MCP = FakeMcp({"tools": TOOLS}, name="mock")
 
 
 @pytest.fixture(autouse=True)
 def fast_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mcp_client, "DISCOVER_TIMEOUT_S", 0.5)
-
-
-def rpc(message: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": message["id"], "result": result}
-
-
-def legacy_result(message: dict[str, Any]) -> dict[str, Any]:
-    """What a well-behaved 2025-era server answers, as a JSON-RPC response."""
-    method = message["method"]
-    if method == "initialize":
-        return rpc(
-            message,
-            {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "mock", "version": "1"},
-            },
-        )
-    if method == "tools/list":
-        return rpc(message, {"tools": TOOLS})
-    return {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "nf"}}
 
 
 def as_json(body: Any, status: int = 200) -> httpx.Response:
@@ -68,23 +46,12 @@ def as_events(*chunks: str | bytes) -> httpx.Response:
     return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=iter(data))
 
 
-def streamable(
-    tools_list: Answer | None = None, notify: Answer | None = None
-) -> httpx.MockTransport:
-    """A Streamable HTTP server that is well-behaved except where overridden."""
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        message = json.loads(request.content)
-        if "id" not in message:
-            return notify(message) if notify else httpx.Response(202)
-        if message["method"] == "tools/list" and tools_list is not None:
-            return tools_list(message)
-        return as_json(legacy_result(message))
-
-    return httpx.MockTransport(handle)
+def load(tools_list: Answer, **kwargs: Any) -> list[str]:
+    """Load from a server that is well-behaved until it is asked for its tools."""
+    return load_from(streamable(MCP, tools_list), **kwargs)
 
 
-def load(transport: httpx.MockTransport, **kwargs: Any) -> list[str]:
+def load_from(transport: httpx.MockTransport, **kwargs: Any) -> list[str]:
     loaded = load_http(URL, transport="streamable-http", http_transport=transport, **kwargs)
     return [tool.name for tool in loaded.manifest.tools]
 
@@ -93,11 +60,14 @@ def load(transport: httpx.MockTransport, **kwargs: Any) -> list[str]:
 
 
 def test_connection_lost_while_sending_a_notification() -> None:
-    def refuse(message: dict[str, Any]) -> httpx.Response:
-        raise httpx.ConnectError("connection reset")
+    def refuse(request: httpx.Request) -> httpx.Response:
+        reply = MCP.answer(json.loads(request.content))
+        if reply is None:
+            raise httpx.ConnectError("connection reset")
+        return as_json(reply)
 
     with pytest.raises(LoaderError, match=r"cannot connect \(ConnectError\)"):
-        load(streamable(notify=refuse))
+        load_from(httpx.MockTransport(refuse))
 
 
 def test_event_stream_skips_other_events_and_malformed_data() -> None:
@@ -106,10 +76,10 @@ def test_event_stream_skips_other_events_and_malformed_data() -> None:
             ": keep-alive\n\n",
             "event: ping\ndata: {}\n\n",
             "data: {not json\n\n",
-            f"data: {json.dumps(legacy_result(message))}",  # no closing blank line
+            f"data: {json.dumps(MCP.answer(message))}",  # no closing blank line
         )
 
-    assert load(streamable(events)) == ["add"]
+    assert load(events) == ["add"]
 
 
 def test_event_stream_that_ends_without_the_answer() -> None:
@@ -118,7 +88,7 @@ def test_event_stream_that_ends_without_the_answer() -> None:
         return as_events(f"data: {json.dumps(note)}\n\n")
 
     with pytest.raises(LoaderError, match="event stream ended without a response"):
-        load(streamable(events))
+        load(events)
 
 
 def test_json_answer_to_another_request() -> None:
@@ -126,7 +96,7 @@ def test_json_answer_to_another_request() -> None:
         return as_json({"jsonrpc": "2.0", "id": 999, "result": {"tools": TOOLS}})
 
     with pytest.raises(LoaderError, match="does not answer the request"):
-        load(streamable(wrong_id))
+        load(wrong_id)
 
 
 def test_http_error_with_a_json_rpc_error_body() -> None:
@@ -135,7 +105,7 @@ def test_http_error_with_a_json_rpc_error_body() -> None:
         return as_json({"jsonrpc": "2.0", "id": message["id"], "error": error}, status=400)
 
     with pytest.raises(LoaderError, match="tools/list failed with error -32602: bad cursor"):
-        load(streamable(bad_request))
+        load(bad_request)
 
 
 def test_malformed_json_body() -> None:
@@ -143,7 +113,7 @@ def test_malformed_json_body() -> None:
         return httpx.Response(200, headers={"content-type": "application/json"}, content=b"{")
 
     with pytest.raises(LoaderError, match="not valid JSON"):
-        load(streamable(garbage))
+        load(garbage)
 
 
 def test_oversized_event(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,7 +123,7 @@ def test_oversized_event(monkeypatch: pytest.MonkeyPatch) -> None:
         return as_events("data: " + "x" * 500 + "\n\n")
 
     with pytest.raises(LoaderError, match="larger than 200 bytes"):
-        load(streamable(huge))
+        load(huge)
 
 
 def trickle(chunk: bytes, every: float, count: int) -> Iterator[bytes]:
@@ -171,7 +141,7 @@ def test_event_stream_that_never_answers_times_out() -> None:
         )
 
     with pytest.raises(LoaderError, match=r"no response to tools/list within 0\.4 s"):
-        load(streamable(stalling), request_timeout=0.4)
+        load(stalling, request_timeout=0.4)
 
 
 def test_json_body_that_trickles_in_times_out() -> None:
@@ -183,7 +153,7 @@ def test_json_body_that_trickles_in_times_out() -> None:
         )
 
     with pytest.raises(LoaderError, match=r"no response to tools/list within 0\.4 s"):
-        load(streamable(slow), request_timeout=0.4)
+        load(slow, request_timeout=0.4)
 
 
 def test_server_crash_mid_stream() -> None:
@@ -195,54 +165,10 @@ def test_server_crash_mid_stream() -> None:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body())
 
     with pytest.raises(LoaderError, match=r"cannot connect \(ReadError\)"):
-        load(streamable(crash))
+        load(crash)
 
 
 # --- HTTP+SSE ------------------------------------------------------------------------------------
-
-
-class FakeSse:
-    """An HTTP+SSE server: a GET event stream, and POSTs answered by ``post``."""
-
-    def __init__(
-        self,
-        endpoint: str | None = "/messages",
-        post: Answer | None = None,
-        get: Callable[[], None] | None = None,
-    ) -> None:
-        self.endpoint = endpoint
-        self.post = post or self._answer
-        self.get = get
-        self.events: queue.Queue[dict[str, Any] | None] = queue.Queue()
-        self.done = threading.Event()
-        self.transport = httpx.MockTransport(self._handle)
-
-    def _handle(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
-            if self.get is not None:
-                self.get()
-            return httpx.Response(
-                200, headers={"content-type": "text/event-stream"}, content=self._stream()
-            )
-        return self.post(json.loads(request.content))
-
-    def _answer(self, message: dict[str, Any]) -> httpx.Response:
-        if "id" in message:
-            self.events.put(legacy_result(message))
-        return httpx.Response(202)
-
-    def _stream(self) -> Iterator[bytes]:
-        if self.endpoint is not None:
-            yield f"event: endpoint\ndata: {self.endpoint}\n\n".encode()
-        while not self.done.is_set():
-            try:
-                event = self.events.get(timeout=0.05)
-            except queue.Empty:
-                yield b": keep-alive\n\n"
-                continue
-            if event is None:
-                return  # the server hangs up
-            yield f"event: message\ndata: {json.dumps(event)}\n\n".encode()
 
 
 @pytest.fixture
@@ -250,7 +176,7 @@ def sse() -> Iterator[Callable[..., FakeSse]]:
     servers: list[FakeSse] = []
 
     def start(**kwargs: Any) -> FakeSse:
-        server = FakeSse(**kwargs)
+        server = FakeSse(MCP, **kwargs)
         servers.append(server)
         return server
 
@@ -269,13 +195,17 @@ def test_sse_reads_a_manifest(sse: Callable[..., FakeSse]) -> None:
     assert [tool.name for tool in loaded.manifest.tools] == ["add"]
 
 
-def test_sse_without_an_endpoint_event(
-    sse: Callable[..., FakeSse], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_sse_without_an_endpoint_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    def silent(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=trickle(b": keep-alive\n\n", 0.05, 20),
+        )
+
     monkeypatch.setattr(http, "CONNECT_TIMEOUT_S", 0.3)
-    server = sse(endpoint=None)
     with pytest.raises(LoaderError, match=r"no SSE endpoint event within 0\.3 s"):
-        load_http(SSE_URL, http_transport=server.transport)
+        load_http(SSE_URL, http_transport=httpx.MockTransport(silent))
 
 
 @pytest.mark.parametrize(
@@ -285,15 +215,12 @@ def test_sse_without_an_endpoint_event(
         (httpx.ConnectError("refused"), r"cannot connect \(ConnectError\)"),
     ],
 )
-def test_sse_stream_that_cannot_be_opened(
-    sse: Callable[..., FakeSse], error: Exception, message: str
-) -> None:
-    def fail() -> None:
+def test_sse_stream_that_cannot_be_opened(error: Exception, message: str) -> None:
+    def fail(request: httpx.Request) -> httpx.Response:
         raise error
 
-    server = sse(get=fail)
     with pytest.raises(LoaderError, match=message):
-        load_http(SSE_URL, http_transport=server.transport)
+        load_http(SSE_URL, http_transport=httpx.MockTransport(fail))
 
 
 def test_sse_request_with_no_time_left(sse: Callable[..., FakeSse]) -> None:
@@ -316,11 +243,17 @@ def test_sse_request_that_is_never_answered(sse: Callable[..., FakeSse]) -> None
 
 
 def test_sse_server_hangs_up_mid_session(sse: Callable[..., FakeSse]) -> None:
-    server = sse()
+    def answer_once(message: dict[str, Any]) -> httpx.Response:
+        if message["id"] == 1:
+            server.events.put({"jsonrpc": "2.0", "id": 1, "result": {}})
+        else:
+            server.done.set()
+        return httpx.Response(202)
+
+    server = sse(post=answer_once)
     transport = SseTransport(SSE_URL, server.transport)
     try:
         assert transport.request(ping(1), timeout=5, headers={})["id"] == 1
-        server.events.put(None)
         with pytest.raises(LoaderError, match="the SSE stream ended"):
             transport.request(ping(2), timeout=5, headers={})
     finally:
