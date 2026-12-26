@@ -17,9 +17,11 @@ from enum import StrEnum
 from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -41,6 +43,28 @@ _CODEPOINT = re.compile(r"^U\+([0-9A-F]{4,6})$")
 _CATEGORY = re.compile(r"[a-z][a-z0-9_]*")
 _ASSET_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 AssetId = Annotated[str, StringConstraints(pattern=rf"^{_ASSET_ID.pattern}$")]
+
+_NOT_IN_URL = re.compile(r"""[^!-~]|[<>"\\^`{|}]""")
+"""Characters no URL may hold: spaces, control and non-ASCII characters, and the ones that
+could end a link in a report."""
+
+
+def _reference(url: str) -> str:
+    """``url`` if reports can show it as a link, else a ``ValueError``."""
+    # Checked before parsing, because urlsplit drops tabs and line breaks without an error.
+    if bad := _NOT_IN_URL.search(url):
+        raise ValueError(f"reference has a character that is not allowed in a URL: {bad[0]!r}")
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        raise ValueError(f"reference must use https, got {parts.scheme or 'no scheme'!r}")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("reference must not hold a user name or password")
+    if not parts.hostname:
+        raise ValueError("reference has no host")
+    return url
+
+
+Reference = Annotated[str, AfterValidator(_reference)]
 
 
 class RulePackError(Exception):
@@ -112,7 +136,8 @@ class Rule(BaseModel):
     ignore_case: bool = True
     surfaces: Annotated[tuple[Surface, ...], Field(min_length=1)] = MANIFEST_SURFACES
     min_entropy: Annotated[float, Field(gt=0)] | None = None
-    references: tuple[str, ...] = ()
+    references: tuple[Reference, ...] = ()
+    """Links for people who want to read more. Shown in reports, never opened by Zirah."""
 
     _pattern: re.Pattern[str] = PrivateAttr()
 

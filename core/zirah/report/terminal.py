@@ -65,11 +65,13 @@ def render(scan: Scan) -> RenderableType:
         parts.append(Rule(Text(severity.upper(), style=SEVERITY_STYLE[severity]), align="left"))
         parts.extend(_location(scan, group) for group in section)
     parts.append(_footer(scan))
+    if scan.references:
+        parts.append(_references(scan))
     return Group(*parts)
 
 
 def print_report(scan: Scan, console: Console) -> None:
-    console.print(render(scan))
+    console.print(render(scan), crop=False)  # a long link may be wider than the terminal
 
 
 def plain_text(scan: Scan, width: int = REPORT_WIDTH) -> str:
@@ -151,6 +153,15 @@ def _location(scan: Scan, group: LocationGroup) -> RenderableType:
         body.append(one_line(escape_text(finding.remediation)))
         rows.add_row(Text(finding.severity.upper(), style=SEVERITY_STYLE[finding.severity]), body)
     return Group(heading, Padding(rows, (0, 0, 1, 2)))
+
+
+def _references(scan: Scan) -> Text:
+    """Each rule once, however often it fired. Links are never wrapped, so they can be copied."""
+    text = Text("\nReferences", style="bold", no_wrap=True, overflow="ignore")
+    for rule_id, links in scan.references:
+        text.append(f"\n{rule_id}", style="not bold")
+        text.append("".join(f"\n  {link}" for link in links), style="dim not bold")
+    return text
 
 
 def _footer(scan: Scan) -> RenderableType:

@@ -208,7 +208,8 @@ def group_by_location(findings: Sequence[Finding], score: Score) -> list[Locatio
 def plain_text(content: RenderableType, width: int) -> str:
     """``content`` as text without colors or trailing spaces, e.g. for ``--output report.txt``."""
     buffer = io.StringIO()
-    Console(file=buffer, width=width, color_system=None, highlight=False).print(content)
+    console = Console(file=buffer, width=width, color_system=None, highlight=False)
+    console.print(content, crop=False)  # a long link may be wider than the report
     return "".join(line.rstrip() + "\n" for line in buffer.getvalue().splitlines())
 
 

@@ -14,6 +14,7 @@ from conftest import flat, squashed
 from typer.testing import CliRunner
 
 from zirah.cli import EXIT_CLEAN, EXIT_FINDINGS, app
+from zirah.rulepack import load_rulepack
 
 FIXTURES = Path(__file__).parent / "fixtures" / "analyzers"
 BENIGN = str(FIXTURES / "benign" / "everyday_tools.json")
@@ -30,6 +31,8 @@ D4_SECRETS = [
 ]
 
 WIDTHS = [40, 80, 200]
+LINK_LINES = {f"  {link}" for rule in load_rulepack().rules for link in rule.references}
+"""The only lines that may be wider than the console: a link broken in two cannot be copied."""
 
 
 @pytest.fixture(params=WIDTHS, ids=[f"columns-{w}" for w in WIDTHS])
@@ -45,7 +48,7 @@ def run(*args: str) -> tuple[int, str]:
 
 
 def assert_fits(out: str, width: int) -> None:
-    widest = max(len(line) for line in out.splitlines())
+    widest = max(len(line) for line in out.splitlines() if line not in LINK_LINES)
     assert widest <= width, f"a line is {widest} characters wide at COLUMNS={width}"
 
 
@@ -67,6 +70,9 @@ def test_malicious_scan(width: int) -> None:
     assert text.index("Grade F") < text.index("CRITICAL")
     assert 'tool "add" › description' in text
     assert "Fix: Remove the reference unless the tool needs it." in text
+    links = out.split("References")[1].splitlines()[2:]
+    assert links
+    assert set(links) <= LINK_LINES  # whole at every width
 
 
 def test_secrets_stay_redacted(width: int) -> None:

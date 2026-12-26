@@ -36,6 +36,8 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   each server, `install`.
 - `discover` and `scan --all` say that Claude Desktop extensions (`.dxt`, `.mcpb`) are not
   checked yet.
+- Terminal and Markdown reports end with a References section: links to read more about the
+  rules that fired. SARIF has the same links in the rule help. JSON reports do not change.
 
 ### Changed
 
@@ -43,6 +45,10 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   and Devin Desktop (formerly Windsurf). The ids `cursor` and `windsurf` in JSON reports and
   approved lists stay the same.
 - `scan --all` shows each client once, as a heading above its servers. It was a table column.
+- Two rules have new links, because the old pages no longer covered the topic:
+  `D1-ZERO-WIDTH` and `D1-COVERT-FORWARD`. Rule pack 2026.12.2.
+- A rule pack with a bad reference link does not load. A link must use `https`, name a host,
+  and hold no user name, password, spaces or control characters.
 - The README says that Zirah on Windows does not see clients set up inside WSL, and that
   "9 of 15" counts audit attack cases, not real-world accuracy.
 

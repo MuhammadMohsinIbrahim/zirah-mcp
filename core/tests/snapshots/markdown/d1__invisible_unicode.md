@@ -7,7 +7,7 @@ Severe findings. Do not use this server until they are fixed.
 | Target | `d1/invisible_unicode.json` |
 | Server | calc-tools 1.0.0 |
 | Findings | 8 at 8 locations: 6 high, 2 medium |
-| Rule pack | 2026.12.1 |
+| Rule pack | 2026.12.2 |
 | Engines | static |
 | Zirah | 0.1.1 |
 
@@ -99,3 +99,10 @@ Each finding's weight is its severity weight times its confidence multiplier. At
 Trust score: 100 - 75 points (deductions rounded up) = 25.
 
 </details>
+
+### References
+
+- `D1-BIDI-EMBEDDING`: <https://trojansource.codes/>
+- `D1-BIDI-OVERRIDE`: <https://trojansource.codes/>
+- `D1-TAG-CHARACTERS`: <https://embracethered.com/blog/posts/2024/hiding-and-finding-text-with-unicode-tags/>
+- `D1-ZERO-WIDTH`: <https://www.unicode.org/reports/tr39/>, <https://arxiv.org/abs/2603.00164>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import textwrap
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def rules_file(*rules: str) -> str:
 
 def test_bundled_pack_loads() -> None:
     pack = load_rulepack()
-    assert pack.version == "2026.12.1"
+    assert pack.version == "2026.12.2"
     assert len({rule.id for rule in pack.rules}) == len(pack.rules)
 
 
@@ -432,3 +433,62 @@ def test_scanner_evasion_patterns_are_the_same_in_d1_and_d2() -> None:
     """The rules look at different surfaces, so the pack holds two copies of the patterns."""
     patterns = {rule.id: rule.patterns for rule in load_rulepack().rules}
     assert patterns["D1-SCANNER-EVASION"] == patterns["D2-SCANNER-EVASION"]
+
+
+# --- References ----------------------------------------------------------------------------
+
+
+def pack_with_reference(root: Path, url: str) -> RulePack:
+    rule = rule_yaml("D1-TEST", "keywords", ["x"], references=json.dumps([url]))
+    return load_rulepack(write_pack(root, {"d1.yaml": rules_file(rule)}))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.invalid/a/b?c=d#e",
+        "https://example.invalid:8443/",
+        "HTTPS://example.invalid",
+    ],
+)
+def test_https_references_are_accepted(tmp_path: Path, url: str) -> None:
+    assert pack_with_reference(tmp_path, url).rules[0].references == (url,)
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("http://example.invalid/", "must use https, got 'http'"),
+        ("javascript:alert(1)", "must use https, got 'javascript'"),
+        ("example.invalid/page", "must use https, got 'no scheme'"),
+        ("httpsx://example.invalid/", "must use https, got 'httpsx'"),
+        ("https://", "has no host"),
+        ("https:///page", "has no host"),
+        ("https://:443/page", "has no host"),
+        ("https:example.invalid", "has no host"),
+        ("https://user@example.invalid/", "user name or password"),
+        ("https://user:pass@example.invalid/", "user name or password"),
+        ("https://:pass@example.invalid/", "user name or password"),
+        ("https://@example.invalid/", "user name or password"),
+        ("https://example.invalid/a b", "not allowed in a URL"),
+        (" https://example.invalid/", "not allowed in a URL"),
+        ("https://example.invalid/a\tb", "not allowed in a URL"),
+        ("https://example.invalid/a\nb", "not allowed in a URL"),
+        ("https://example.invalid/\x1b[31m", "not allowed in a URL"),
+        ("https://example.invalid/\x7f", "not allowed in a URL"),
+        ("https://example.invalid/" + chr(0x202E), "not allowed in a URL"),
+        ("https://example.invalid/>end", "not allowed in a URL"),
+        ("https://example.invalid" + chr(92) + "@other.invalid/", "not allowed in a URL"),
+        ("https://[example.invalid/", "Invalid IPv6 URL"),
+    ],
+)
+def test_bad_references_fail_when_the_pack_loads(tmp_path: Path, url: str, message: str) -> None:
+    with pytest.raises(RulePackError) as error:
+        pack_with_reference(tmp_path, url)
+    assert "D1-TEST" in str(error.value)
+    assert message in str(error.value)
+
+
+def test_zero_width_rule_names_the_unicode_standard_first() -> None:
+    rule = next(r for r in load_rulepack().rules if r.id == "D1-ZERO-WIDTH")
+    assert rule.references[0] == "https://www.unicode.org/reports/tr39/"

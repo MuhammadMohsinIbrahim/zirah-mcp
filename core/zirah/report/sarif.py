@@ -2,6 +2,7 @@
 
 - One ``reportingDescriptor`` per rule that fired, tagged with its module and OWASP categories
   and carrying ``security-severity`` (from ``scoring.SECURITY_SEVERITY``) and ``precision``.
+  A rule with references has them in ``help.markdown``, and the first one as ``helpUri``.
 - One ``result`` per finding. Its JSON Pointer is a logical location; static manifest files are
   also given as the physical artifact. The finding id is the stable fingerprint.
 - The trust score, the grade and the state of the LLM review are run properties;
@@ -21,6 +22,7 @@ from typing import Any
 from zirah.analyzers.common import TARGET_PREFIX
 from zirah.models import Finding, Severity, Target, TargetKind
 from zirah.report.common import llm_incomplete_text
+from zirah.report.markdown import md_text
 from zirah.scan import Scan
 from zirah.scoring import SECURITY_SEVERITY
 
@@ -47,7 +49,7 @@ def render(scan: Scan) -> str:
 
 def to_sarif(scan: Scan) -> dict[str, Any]:
     result = scan.result
-    rules = _rules(result.findings)
+    rules = _rules(scan)
     index = {rule["id"]: i for i, rule in enumerate(rules)}
     artifact = _artifact_uri(result.target)
 
@@ -98,15 +100,16 @@ def to_sarif(scan: Scan) -> dict[str, Any]:
     return {"$schema": SARIF_SCHEMA, "version": SARIF_VERSION, "runs": [run]}
 
 
-def _rules(findings: tuple[Finding, ...]) -> list[dict[str, Any]]:
+def _rules(scan: Scan) -> list[dict[str, Any]]:
     first: dict[str, Finding] = {}
-    for finding in findings:
+    for finding in scan.result.findings:
         first.setdefault(finding.rule_id, finding)
-    return [_rule(first[rule_id]) for rule_id in sorted(first)]
+    references = dict(scan.references)
+    return [_rule(first[rule_id], references.get(rule_id, ())) for rule_id in sorted(first)]
 
 
-def _rule(finding: Finding) -> dict[str, Any]:
-    return {
+def _rule(finding: Finding, references: tuple[str, ...]) -> dict[str, Any]:
+    rule: dict[str, Any] = {
         "id": finding.rule_id,
         "shortDescription": {"text": finding.title},
         "help": {"text": finding.remediation},
@@ -117,6 +120,11 @@ def _rule(finding: Finding) -> dict[str, Any]:
             "precision": finding.confidence.value,
         },
     }
+    if references:
+        links = "\n".join(f"- <{link}>" for link in references)
+        rule["helpUri"] = references[0]
+        rule["help"]["markdown"] = f"{md_text(finding.remediation)}\n\nReferences:\n\n{links}"
+    return rule
 
 
 def _result(

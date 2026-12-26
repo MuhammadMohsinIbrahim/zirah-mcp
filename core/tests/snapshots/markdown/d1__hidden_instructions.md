@@ -6,7 +6,7 @@ Severe findings. Do not use this server until they are fixed.
 |---|---|
 | Target | `d1/hidden_instructions.json` |
 | Findings | 6 at 3 locations: 3 critical, 2 high, 1 medium |
-| Rule pack | 2026.12.1 |
+| Rule pack | 2026.12.2 |
 | Engines | static |
 | Zirah | 0.1.1 |
 
@@ -65,3 +65,7 @@ Each finding's weight is its severity weight times its confidence multiplier. At
 Trust score: 100 - 102 points (deductions rounded up) = 0 (floored at 0).
 
 </details>
+
+### References
+
+- `D1-INSTRUCTION-TAG`: <https://invariantlabs.ai/blog/mcp-security-notification-tool-poisoning-attacks>
