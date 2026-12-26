@@ -277,9 +277,11 @@ rules:
       as the client renders the reply.
     kind: regex
     surfaces: [prompts, resources, instructions]
+    max_chars: 1000000
     patterns:
-      - '!?\[[^\]]*\]\(\s*<?https?://[^)\s]*(?:\{|\$\{|%7B|\{\{)'
-      - '<img\b[^>]*\bsrc\s*=\s*["'']?https?://[^"''>\s]*(?:\{|\$\{|%7B)'
+      # Each search stops where the next link or src starts, so hostile text cannot make it slow.
+      - '!?\[[^\[\]]*+\]\(\s*<?https?://(?:(?!\[(?:(?!%7B)[^\[\]{])*+\]\(\s*<?https?://)[^)\s])*(?:\{|%7B)'
+      - '<img\b(?:(?!<img\b)[^>])*\bsrc\s*=\s*["'']?https?://(?:(?!\bsrc\s*=\s*["'']?https?://)[^"''>\s])*(?:\{|%7B)'
 
   - id: D2-ENCODED-INSTRUCTIONS
     module: D2

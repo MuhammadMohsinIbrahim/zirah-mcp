@@ -24,5 +24,6 @@
 #                                    # (target args are only scanned when listed).
 #       file_patterns: []            # optional: used on `files` instead of `patterns`
 #       literals: []                 # optional: every match in a file contains one of these
+#       max_chars: 1000000           # optional: longer text is checked at its start and end only
 #       references: []               # optional https links, shown in reports
-version: "2026.12.3"
+version: "2026.12.4"

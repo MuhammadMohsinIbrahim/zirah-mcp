@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 
 from zirah.analyzers.base import Analyzer, ScanContext
 from zirah.egress import remote_label
+from zirah.invisible import ANY_INVISIBLE, INVISIBLE, visible_text
 from zirah.models import Engine, Evidence, Finding, Manifest, Module, Target, TargetKind
 from zirah.rulepack import Rule, Surface, secret_spans
 
@@ -150,6 +151,58 @@ def normalize(text: str, *, slashes: bool = False) -> Normalized:
     return Normalized("".join(parts), tuple(origin), len(text))
 
 
+_MAX_NFKC_GROWTH = 18
+"""The most characters NFKC turns one character into (U+FDFA)."""
+
+_PADDING = re.compile(rf"[\s{INVISIBLE}]{{2,}}")
+_SPACE = re.compile(r"\s")
+
+
+def _squeeze(text: str) -> str:
+    """``text`` with every run of padding cut to one character: a space if the run has any
+    whitespace, else its first character."""
+    return _PADDING.sub(lambda run: " " if _SPACE.search(run[0]) else run[0][0], text)
+
+
+def unpadded(text: str, limit: int) -> list[str]:
+    """What a rule with ``max_chars`` reads besides ``text`` itself.
+
+    Padding must not use up the limit, so a text over ``limit`` is read with every run of
+    padding cut to one character. A text with invisible characters is also read without them,
+    so they cannot split a word. The text itself is still checked by every other rule, so the
+    rules for invisible characters see all of them.
+    """
+    forms = [_squeeze(text)] if len(text) > limit else []
+    if ANY_INVISIBLE.search(text):
+        forms.append(_squeeze(ANY_INVISIBLE.sub("", text)))
+    return forms
+
+
+def _windows(text: str, limit: int) -> list[Span]:
+    """The parts of ``text`` to read: all of it, or as much from each end as ``limit`` allows."""
+    if len(text) <= limit:
+        return [(0, len(text))]
+    half = limit // 2
+    return [(0, half), (len(text) - half, len(text))]
+
+
+def fields_over_limit(manifest: Manifest, ctx: ScanContext) -> list[TextField]:
+    """The texts a rule with ``max_chars`` reads only in part, padding not counted."""
+    limits: dict[Surface, int] = {}
+    for rule in ctx.rules.rules:
+        if rule.max_chars is not None:
+            for surface in rule.surfaces:
+                limits[surface] = min(rule.max_chars, limits.get(surface, rule.max_chars))
+    found = []
+    for field in (*iter_text(manifest, ctx.target), *ctx.texts):
+        limit = limits.get(field.surface)
+        if limit is None or len(field.text) * _MAX_NFKC_GROWTH <= limit:
+            continue
+        if any(len(_squeeze(t)) > limit for t in (field.text, normalize(field.text).text)):
+            found.append(field)
+    return found
+
+
 def context_snippet(text: str, start: int, end: int, keep_whole: Sequence[Span] = ()) -> str:
     """``text[start:end]`` with up to ``CONTEXT_CHARS`` of context on each side.
 
@@ -194,10 +247,35 @@ def redact_match(match: re.Match[str]) -> str:
 
 
 def redact_secrets(text: str, rules: Sequence[Rule]) -> str:
-    """``text`` with every match of the secret ``rules`` (module D4) redacted."""
+    """``text`` with every match of the secret ``rules`` (module D4) redacted, also when
+    invisible characters split it."""
+    if ANY_INVISIBLE.search(text):  # first, because half of a split secret can match alone
+        text = _redact_split(text, rules)
     for rule in rules:
         text = rule.pattern.sub(redact_match, text)
     return text
+
+
+def _redact_split(text: str, rules: Sequence[Rule]) -> str:
+    visible, origin = visible_text(text)
+    spans = {span for rule in rules for m in rule.finditer(visible) for span in secret_spans(m)}
+    parts, pos = [], 0
+    for start, end in sorted(spans):
+        first, last = origin[start], origin[end - 1] + 1
+        if first >= pos:
+            parts += [text[pos:first], redact(visible[start:end])]
+        pos = max(pos, last)
+    return "".join([*parts, text[pos:]])
+
+
+def secret_places(text: str, rules: Sequence[Rule]) -> list[Span]:
+    """Where the secret ``rules`` match in ``text``, also across invisible characters."""
+    spans = [m.span() for rule in rules for m in rule.finditer(text)]
+    if ANY_INVISIBLE.search(text):
+        visible, origin = visible_text(text)
+        found = [m.span() for rule in rules for m in rule.finditer(visible)]
+        spans += [(origin[start], origin[end - 1] + 1) for start, end in found]
+    return spans
 
 
 def redact_target(target: Target, rules: Sequence[Rule]) -> Target:
@@ -251,7 +329,10 @@ class RuleAnalyzer(Analyzer):
     With ``match_nfkc`` (D1, D2, D3), a ``regex`` or ``keywords`` rule that finds nothing in a
     text is tried again on the text's NFKC form, so look-alike letters such as Mathematical
     Italic or full-width ones cannot hide a phrase. Code point rules and D4 secrets only see
-    the original text. The snippet always shows the original text around the match.
+    the original text. The snippet shows the original text around the match.
+
+    A rule with ``max_chars`` also reads each text without its padding (:func:`unpadded`). A
+    match found only there is shown without the padding too.
     """
 
     engine = Engine.STATIC
@@ -289,20 +370,29 @@ class RuleAnalyzer(Analyzer):
         form), or ``None`` when there is none."""
 
         def secrets() -> list[Span]:
-            return [m.span() for r in secret_rules for m in r.finditer(field.text)]
+            return secret_places(field.text, secret_rules)
 
-        match = self._first_accepted(rule, pattern, field.text, field, manifest)
-        if match is not None:
-            return self.snippet(rule, match, secrets())
-        if norm is None or norm.text == field.text:
+        limit = rule.max_chars
+        if limit is None or len(field.text) <= limit:
+            match = self._first_accepted(rule, pattern, field.text, field, manifest)
+            if match is not None:
+                return self.snippet(rule, match, secrets())
+        if rule.kind not in ("regex", "keywords") or (norm and norm.text == field.text):
+            norm = None
+        if norm is not None and (limit is None or len(norm.text) <= limit):
+            folded = self._first_accepted(rule, pattern, norm.text, field, manifest)
+            if folded is not None:
+                start, end = norm.original_span(folded.start(), folded.end())
+                return context_snippet(field.text, start, end, keep_whole=secrets())
+        if limit is None:
             return None
-        if rule.kind not in ("regex", "keywords"):
-            return None
-        folded = self._first_accepted(rule, pattern, norm.text, field, manifest)
-        if folded is None:
-            return None
-        start, end = norm.original_span(folded.start(), folded.end())
-        return context_snippet(field.text, start, end, keep_whole=secrets())
+        for text in (field.text, *([norm.text] if norm else [])):
+            for form in unpadded(text, limit):
+                for window in _windows(form, limit):
+                    match = self._first_accepted(rule, pattern, form, field, manifest, window)
+                    if match is not None:
+                        return self.snippet(rule, match, secret_places(form, secret_rules))
+        return None
 
     def _first_accepted(
         self,
@@ -311,8 +401,9 @@ class RuleAnalyzer(Analyzer):
         text: str,
         field: TextField,
         manifest: Manifest,
+        window: Span | None = None,
     ) -> re.Match[str] | None:
-        for match in pattern.finditer(text):
+        for match in pattern.finditer(text, *(window or ())):
             if self.accept(rule, match, field, manifest):
                 return match
         return None

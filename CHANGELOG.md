@@ -9,8 +9,23 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ## [Unreleased]
 
+### Security
+
+- A key or password that is split by invisible characters is now redacted. Before, a report could
+  show it, and `--llm` could send it to the LLM provider you chose.
+
 ### Fixed
 
+- Five rules took far too long on text made to slow them down, for example `<b ` repeated thousands
+  of times: `D1-HIDDEN-HTML`, `D1-REMOTE-IMAGE`, `D1-ACTIVE-HTML`, `D2-MARKDOWN-EXFIL` and
+  `D4-URL-CREDENTIALS`. Their time now grows in step with the length of the text. 0.1.0 and 0.1.1
+  have this problem.
+- These five rules read at most 1,000,000 characters of one text, half from the start and half from
+  the end. Spaces and invisible characters used as padding do not count. If a text is longer, the
+  report says that a part was not checked, and the exit code is 2.
+- The same five rules also find a match that is split by invisible characters.
+- `D1-HIDDEN-HTML` finds a hidden tag that is cut off by the next tag. `D4-URL-CREDENTIALS` finds a
+  URL that is joined to the word before it, such as `DB_postgres://...`. Rule pack 2026.12.4.
 - `discover` and `scan --all` now find Claude Desktop servers when the app does not use the
   standard `Claude` folder: on Windows package (MSIX) installs, in third-party (3P) mode on any
   system, and when `CLAUDE_USER_DATA_DIR` is set. 0.1.0 and 0.1.1 looked only in the standard

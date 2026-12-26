@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from fake_bundle import Entry, standard, write
+from old_patterns import old_pattern
 from rule_examples import ASSETS, CLEAN, DIRECTIVES, FILE_CLEAN, FILE_FIRES, FIRES
 
 from zirah.analyzers.bundle_files import FileCheck, check_files
@@ -126,22 +127,16 @@ def test_fast_and_plain_checks_agree(tmp_path: Path) -> None:
 
 # --- Hostile text --------------------------------------------------------------------------------
 
-SMALL, LARGE = 2_000, 8_000
-QUADRATIC = 9
+START = 1_000
+GROWTH = 9
 """Four times the text may take about four times as long. Sixteen times is quadratic."""
-NOISE_S = 0.03
+ROUNDS = 3
 
-SLOW_ON_HOSTILE_TEXT = {
-    "D1-ACTIVE-HTML",
-    "D1-HIDDEN-HTML",
-    "D1-REMOTE-IMAGE",
-    "D2-MARKDOWN-EXFIL",
-    "D4-URL-CREDENTIALS",
-}
-"""Known problem: these take quadratic time on a tag, link or scheme that starts many times and
-never ends. None of them runs on the files of a bundle, only on the text of its manifest."""
-
-COMMON = ("a", "0", " ", "\n", "-", "<", "/", "a ", "a.", "a-", "\\", "=", "{", "<b ", "<img ", "[")
+COMMON = (
+    *("a", "0", " ", "\n", "-", "<", "/", "a ", "a.", "a-", "\\", "=", "{", "'", '"', "[", "!["),
+    *("<b ", "<img ", "<img", "<img src=", "<img/src=http://", "<p hidden ", "<p hidden<"),
+    *("<b style='", "[](http://", "[{](http://", "![a](//", "a://b:", "hidden ", "src=http://"),
+)
 Pattern = re.Pattern[str]
 
 
@@ -157,23 +152,29 @@ def seeds(examples: Sequence[str]) -> list[str]:
 
 
 def seconds(pattern: Pattern, seed: str, size: int) -> float:
+    """The best of a few tries, because other programs can only make a try slower."""
     text = (seed * (size // len(seed) + 1))[:size]
-    start = perf_counter()
-    for _ in pattern.finditer(text):
-        pass
-    return perf_counter() - start
+    times = []
+    for _ in range(3):
+        start = perf_counter()
+        for _ in pattern.finditer(text):
+            pass
+        times.append(perf_counter() - start)
+    return min(times)
+
+
+def grows_too_fast(pattern: Pattern, seed: str) -> bool:
+    """Whether four times the text takes much more than four times as long, at every one of a few
+    lengths. One busy moment of the computer cannot do that, so no fixed time is needed."""
+    return all(
+        seconds(pattern, seed, 4 * size) > GROWTH * seconds(pattern, seed, size)
+        for size in (START * 2**step for step in range(ROUNDS))
+    )
 
 
 def slow_seed(pattern: Pattern, examples: Sequence[str]) -> str | None:
     """A text for which the time grows much faster than the length, or ``None``."""
-    for seed in seeds(examples):
-        if seconds(pattern, seed, LARGE) < NOISE_S:
-            continue
-        large = min(seconds(pattern, seed, LARGE) for _ in range(3))
-        small = min(seconds(pattern, seed, SMALL) for _ in range(3))
-        if large > NOISE_S and large / small > QUADRATIC:
-            return seed
-    return None
+    return next((seed for seed in seeds(examples) if grows_too_fast(pattern, seed)), None)
 
 
 def patterns() -> list[Any]:
@@ -184,9 +185,7 @@ def patterns() -> list[Any]:
         if rule.kind in ("llm", "chain"):
             continue
         texts = (*FIRES.get(rule.id, ()), *FILE_FIRES.get(rule.id, ()))
-        known = pytest.mark.xfail(strict=True, reason="quadratic on hostile text")
-        marks = [known] if rule.id in SLOW_ON_HOSTILE_TEXT else []
-        cases.append(pytest.param(rule.pattern, texts, id=rule.id, marks=marks))
+        cases.append(pytest.param(rule.pattern, texts, id=rule.id))
         if rule.file_patterns:
             cases.append(pytest.param(rule.file_pattern, texts, id=f"{rule.id}-files"))
     for asset in CATALOG.assets:
@@ -207,8 +206,20 @@ def test_hostile_text_takes_linear_time(pattern: Pattern, examples: Sequence[str
     assert slow_seed(pattern, examples) is None
 
 
-def test_the_slow_rules_do_not_run_on_files() -> None:
-    assert not SLOW_ON_HOSTILE_TEXT & {rule.id for rule in FILE_RULES}
+@pytest.mark.parametrize(
+    ("rule_id", "seed"),
+    [
+        ("D1-HIDDEN-HTML", "<b "),
+        ("D1-REMOTE-IMAGE", "<img "),
+        ("D1-ACTIVE-HTML", "<b "),
+        ("D2-MARKDOWN-EXFIL", "<img "),
+        ("D4-URL-CREDENTIALS", "a-"),
+    ],
+)
+def test_the_check_finds_the_old_slow_patterns(rule_id: str, seed: str) -> None:
+    """Without this, a check that never fails would look the same as fast rules."""
+    assert grows_too_fast(old_pattern(rule_id), seed)
+    assert seed in COMMON
 
 
 # --- Ordinary text -------------------------------------------------------------------------------

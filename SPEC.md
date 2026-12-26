@@ -133,6 +133,8 @@ ScanSession { results[] }                                   (v0.1, for scan --al
 
 **LLM review:** `llm` is set when a review was tried. `engines_used` lists `llm` only when the review finished. An incomplete review has one of these reasons: `timeout`, `connection`, `http_error`, `invalid_reply`, `redaction_failed`, `internal_error`.
 
+**Long texts:** a rule with `max_chars` reads the start and the end of a longer text. Runs of padding count as one character. `coverage` then names the text with the reason `size_limit`, and the scan is incomplete.
+
 **Extension bundles:** a `.mcpb` or `.dxt` file is read in memory, one file at a time. It is never unpacked to disk, and nothing in it is run. The tools, prompts and recorded server answers in its `manifest.json` become the `Manifest`; every other text in it (commands, settings, translations) is checked with the same rules. Rules with the surface `files` or `file_names` run on the bundled files and their names. An archive that programs could read in different ways is refused. `coverage` lists what was not inspected and why, see [ADR 0001](docs/adr/0001-incomplete-scans-of-bundles.md).
 
 **Remote targets:** the location of an http target is `scheme://host[:port]` and a short hash of its path and query, such as `https://mcp.example.com path#1f0c9a`.
