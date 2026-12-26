@@ -60,6 +60,9 @@ class Scan:
     manifest: Manifest
     score: Score
     failures: tuple[AnalyzerFailure, ...] = ()
+    references: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """The links of each rule that fired and has any: ``(rule id, links)``, sorted by id. They
+    come from the rule pack, never from the scanned server."""
 
     @property
     def complete(self) -> bool:
@@ -181,7 +184,18 @@ def scan_loaded(
         llm=judge.info(complete=llm_complete) if judge and llm_tried else None,
         score_breakdown=scored.breakdown,
     )
-    return Scan(result=result, manifest=loaded.manifest, score=scored, failures=tuple(failures))
+    fired = {finding.rule_id for finding in deduped}
+    return Scan(
+        result=result,
+        manifest=loaded.manifest,
+        score=scored,
+        failures=tuple(failures),
+        references=tuple(
+            (rule.id, rule.references)
+            for rule in sorted(pack.rules, key=lambda r: r.id)
+            if rule.id in fired and rule.references
+        ),
+    )
 
 
 def _run(

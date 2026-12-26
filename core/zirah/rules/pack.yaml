@@ -22,5 +22,5 @@
 #       surfaces: [tools]            # optional: tools | prompts | resources | instructions |
 #                                    # server | target. Default: everything in the manifest
 #                                    # (target args are only scanned when listed).
-#       references: []               # optional URLs
-version: "2026.12.1"
+#       references: []               # optional https links, shown in reports
+version: "2026.12.2"

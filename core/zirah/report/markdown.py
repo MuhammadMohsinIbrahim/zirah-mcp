@@ -1,7 +1,7 @@
 """Markdown report, for pull request comments and READMEs.
 
 Layout: grade and trust score, a summary table, then findings grouped by severity and by
-location, and a collapsed table explaining every deducted point.
+location, a collapsed table explaining every deducted point, and the links of the rules.
 
 Everything from the manifest is untrusted. Snippets go in code spans after
 :func:`escape_text`, so invisible characters show as ``\\u200b``-style escapes; other text is
@@ -83,6 +83,12 @@ def render(scan: Scan) -> str:
 
     if result.findings:
         lines += _breakdown(scan)
+    if scan.references:
+        lines += ["", "### References", ""]
+        lines += [
+            f"- {md_code(rule_id)}: {', '.join(f'<{link}>' for link in links)}"
+            for rule_id, links in scan.references
+        ]
     return "\n".join(lines).rstrip("\n") + "\n"
 
 

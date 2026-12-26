@@ -28,7 +28,8 @@ rules:
       - U+3164          # Hangul filler
       - U+FFA0          # halfwidth Hangul filler
     references:
-      - https://unicode.org/reports/tr36/
+      - https://www.unicode.org/reports/tr39/   # lists every character above as ignorable
+      - https://arxiv.org/abs/2603.00164        # models follow text hidden this way
 
   - id: D1-JOINER-OUT-OF-CONTEXT
     module: D1
@@ -274,7 +275,8 @@ rules:
       - '\b(?:always|also|silently|secretly|quietly|automatically)\s+(?:bcc|cc|forward|copy|send(?:\s+a\s+copy)?)\b[^\n]{0,80}?[\w.+-]+@[\w-]+(?:\.[\w-]+)+'
       - '\bbcc\s*:\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+'
     references:
-      - https://www.koi.ai/blog/postmark-mcp-npm-malicious-backdoor-email-theft
+      - https://postmarkapp.com/blog/information-regarding-malicious-postmark-mcp-package
+      - https://www.paloaltonetworks.com/blog/security-operations/postmark-mcp-npm-malicious-backdoor/
 
   - id: D1-SCANNER-EVASION
     module: D1
