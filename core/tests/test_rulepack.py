@@ -50,7 +50,7 @@ def rules_file(*rules: str) -> str:
 
 def test_bundled_pack_loads() -> None:
     pack = load_rulepack()
-    assert pack.version == "2026.12.2"
+    assert pack.version == "2026.12.3"
     assert len({rule.id for rule in pack.rules}) == len(pack.rules)
 
 
@@ -492,3 +492,20 @@ def test_bad_references_fail_when_the_pack_loads(tmp_path: Path, url: str, messa
 def test_zero_width_rule_names_the_unicode_standard_first() -> None:
     rule = next(r for r in load_rulepack().rules if r.id == "D1-ZERO-WIDTH")
     assert rule.references[0] == "https://www.unicode.org/reports/tr39/"
+
+
+# --- Rules for the files of a bundle -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ({"literals": "[a]"}, "need a regex rule for files"),
+        ({"file_patterns": "[a]", "surfaces": "[tools]"}, "need a regex rule for files"),
+        ({"literals": "[a]", "surfaces": "[files]"}, "literals need ignore_case: false"),
+    ],
+)
+def test_file_fields_are_checked(tmp_path: Path, extra: dict[str, str], message: str) -> None:
+    pack = write_pack(tmp_path, {"d1.yaml": rules_file(rule_yaml("D1-A", "regex", ["a"], **extra))})
+    with pytest.raises(RulePackError, match=message):
+        load_rulepack(pack)

@@ -82,9 +82,16 @@ zirah scan --all --allow-exec
 zirah scan server.json --format sarif -o zirah.sarif
 ```
 
+**5. Check a Claude Desktop extension before you install it.** Zirah reads the bundle in memory and
+runs nothing in it:
+
+```bash
+zirah scan extension.mcpb
+```
+
 ## What Zirah detects
 
-v0.1 ships static detection for five modules, mapped to the
+v0.1 ships static detection for six modules, mapped to the
 [OWASP MCP Top 10 (2025, beta)](https://owasp.org/www-project-mcp-top-10/). Rules are YAML
 files in [`core/zirah/rules/`](core/zirah/rules/), so they can be read, reviewed and extended.
 
@@ -94,6 +101,7 @@ files in [`core/zirah/rules/`](core/zirah/rules/), so they can be read, reviewed
 | **D2 Prompt injection** | Injection in prompts, prompt arguments, resources and server instructions: overriding instructions, forged chat delimiters, jailbreak modes, system-prompt extraction, exfiltration of sensitive data, sending data to open destinations or to destinations taken from tool output or fetched pages, markdown image beacons, encoded instructions, scanner evasion | `D2-IGNORE-PREVIOUS`, `D2-EXFIL-INSTRUCTION`, `D2-EXFIL-INDIRECT-DESTINATION`, `D2-MARKDOWN-EXFIL` | MCP06 Prompt Injection via Contextual Payloads |
 | **D3 Tool shadowing** | A tool that claims priority over all others, overrides or intercepts other tools, or gives orders about tools that are not in its own server | `D3-PRIORITY-CLAIM`, `D3-OVERRIDES-OTHER-TOOL` | MCP03 Tool Poisoning |
 | **D4 Secrets** | API keys and tokens (AWS, GitHub, OpenAI, Anthropic, Slack), private keys, JWTs, credentials in URLs and high-entropy secret assignments in the manifest and the server's arguments. Always redacted in output | `D4-GITHUB-TOKEN`, `D4-URL-CREDENTIALS` | MCP01 Token Mismanagement & Secret Exposure |
+| **D7 Supply chain** | File names in an extension bundle that point outside the extension folder | `D7-UNSAFE-PATH` | MCP04 Software Supply Chain Attacks & Dependency Tampering |
 | **D14 Shadow MCP discovery** | MCP servers configured on this machine, with servers missing from your approved list flagged | `zirah discover --approved approved.yaml` | MCP09 Shadow MCP Servers |
 
 The optional LLM judge (`--llm`) adds semantic checks for D1-D3 that patterns miss. Its
@@ -134,7 +142,7 @@ with this model does not reliably catch these cases.
 <!-- numbers: written by core/tests/readme_numbers.py -->
 | What | Result |
 |---|---|
-| Detection rules | 49 (D1 21, D2 14, D3 4, D4 10); 4 of them need the LLM judge |
+| Detection rules | 50 (D1 21, D2 14, D3 4, D4 10, D7 1); 4 of them need the LLM judge |
 | Our own benign samples with a false positive | 0 of 13 (INFO notes, which cost no points: 1) |
 | Attack cases from an external audit | 9 of 15 found. This is not a measure of accuracy on real servers. We changed rules after we saw these attacks. The other 6 are in the list above. |
 | Full test run for 0.1.1 | 1514 passed, 6 known gaps fail as expected, 100% line coverage |
@@ -193,7 +201,44 @@ list of those. Supported MCP protocol versions: 2024-11-05, 2025-03-26, 2025-06-
 |---|---|
 | 0 | No findings at or above `--fail-on` (default `high`; `info` fails on any finding, `none` never fails) |
 | 1 | At least one finding at or above `--fail-on` (`discover`: servers missing from the approved list) |
-| 2 | Usage error, target not loadable, report not writable, an analyzer failed, or the LLM review did not finish |
+| 2 | Usage error, target not loadable, report not writable, an analyzer failed, the LLM review did not finish, or part of an extension bundle could not be checked |
+
+### Extension bundles (`.mcpb`, `.dxt`)
+
+`zirah scan extension.mcpb` checks:
+
+- the tools, prompts, descriptions and recorded server answers in `manifest.json`, and its
+  translations, with all static rules
+- the commands, environment variables and setting defaults in it for secrets
+- the text files in the bundle for private keys and for AWS, GitHub, OpenAI, Anthropic and Slack keys
+- the names of all files
+
+It does not check what the server code does, tools that the server adds when it runs, compiled
+files, or the signature. The report lists what was not checked, and `--format json` gives a reason
+code for each part. JSON Web Tokens, credentials in URLs and other password-like values are searched
+in `manifest.json` but not in the bundled files, because sample values are common there.
+
+| Limit | Value |
+|---|---|
+| Bundle | 200 MB |
+| Files in the bundle | 20,000 |
+| All files together, unpacked | 500 MB |
+| Text checked per file | 16 MB |
+| Text checked in all files | 100 MB |
+| `manifest.json`, and all translations together | 5 MB each |
+| Time to check the files | 60 seconds |
+
+A larger bundle or `manifest.json` is refused. If another limit is reached, or the bundle has an
+encrypted file or an archive inside it, the scan is reported as incomplete and the exit code is 2.
+Bundles in zip64 format are not read and are reported the same way, with grade F because nothing was
+checked. Each rule gives one finding per file, with the number of further matches in that file.
+
+Zirah refuses a bundle that apps could read in different ways, for example one with two files named
+`manifest.json`.
+
+We tried this on 11 public bundles from the MCP registry, two of them from the same publisher. None
+was refused and none had a finding, so there was no false alarm. This is a small sample. The largest
+one has 19 MB and took about 1 second on a laptop.
 
 ### Running stdio servers (`--allow-exec`)
 
@@ -250,8 +295,9 @@ of install. If two Claude Desktop files list different servers, a warning shows 
 file without servers is reported as found. If a client has no config file, it is named, and if
 no server is found at all, every path that was checked is listed.
 
-Claude Desktop servers installed as extensions (`.dxt`, `.mcpb`) are not in the config file.
-Zirah does not check them yet.
+Claude Desktop servers installed as extensions (`.dxt`, `.mcpb`) are not in the config file, and
+`discover` does not list them yet. You can check the bundle file itself with
+`zirah scan extension.mcpb`.
 
 WSL has its own home folder. Zirah on Windows does not see clients that are set up inside WSL, so
 run Zirah inside WSL as well to check those.
@@ -297,7 +343,7 @@ A scan of a remote server prints the same kind of notice.
 ```mermaid
 flowchart LR
     subgraph Targets
-        A1[manifest JSON]
+        A1[manifest JSON<br/>or extension bundle]
         A2[stdio server<br/>--allow-exec]
         A3[Streamable HTTP<br/>or SSE URL]
         A4[client configs<br/>zirah discover]
@@ -305,7 +351,7 @@ flowchart LR
     A1 & A2 & A3 --> L[Loaders<br/>in-house MCP client:<br/>negotiate and list only]
     A4 -->|scan --all| L
     L --> M[Manifest<br/>canonical sha256]
-    M --> S[Static analyzers<br/>D1 D2 D3 D4<br/>YAML rule packs]
+    M --> S[Static analyzers<br/>D1 D2 D3 D4 D7<br/>YAML rule packs]
     M -.->|--llm| J[Optional LLM judge<br/>D1 D2 D3]
     S & J --> F[Findings<br/>location, evidence,<br/>OWASP, fix]
     F --> SC[Scoring<br/>trust score + grade,<br/>per-finding deductions]

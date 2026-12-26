@@ -20,7 +20,9 @@
 #       patterns: ["U+200B-U+200D", "U+2060"]
 #       ignore_case: true            # optional, default true (not used by codepoints)
 #       surfaces: [tools]            # optional: tools | prompts | resources | instructions |
-#                                    # server | target. Default: everything in the manifest
+#                                    # server | target | files | file_names. Default: everything in the manifest
 #                                    # (target args are only scanned when listed).
+#       file_patterns: []            # optional: used on `files` instead of `patterns`
+#       literals: []                 # optional: every match in a file contains one of these
 #       references: []               # optional https links, shown in reports
-version: "2026.12.2"
+version: "2026.12.3"

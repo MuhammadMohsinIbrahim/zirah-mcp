@@ -21,7 +21,7 @@ from typing import Any
 
 from zirah.analyzers.common import TARGET_PREFIX
 from zirah.models import Finding, Severity, Target, TargetKind
-from zirah.report.common import llm_incomplete_text
+from zirah.report.common import llm_incomplete_text, more_matches_text
 from zirah.report.markdown import md_text
 from zirah.scan import Scan
 from zirah.scoring import SECURITY_SEVERITY
@@ -58,7 +58,15 @@ def to_sarif(scan: Scan) -> dict[str, Any]:
         "startTimeUtc": _utc(result.started_at),
         "endTimeUtc": _utc(result.finished_at),
     }
-    if scan.failures:
+    notifications = [
+        {
+            "level": "warning",
+            "message": {"text": f"Not checked: {gap.detail} ({gap.count})"},
+            "descriptor": {"id": f"coverage/{gap.reason.value}"},
+        }
+        for gap in result.incomplete_gaps
+    ]
+    if scan.failures or notifications:
         invocation["toolExecutionNotifications"] = [
             {
                 "level": "error",
@@ -66,7 +74,7 @@ def to_sarif(scan: Scan) -> dict[str, Any]:
                 "descriptor": {"id": f.analyzer},
             }
             for f in scan.failures
-        ]
+        ] + notifications
 
     run: dict[str, Any] = {
         "tool": {
@@ -91,6 +99,9 @@ def to_sarif(scan: Scan) -> dict[str, Any]:
             "target": result.target.model_dump(mode="json", exclude_none=True),
         },
     }
+    if result.bundle is not None:
+        run["properties"]["bundle"] = result.bundle.model_dump(mode="json")
+        run["properties"]["coverage"] = [c.model_dump(mode="json") for c in result.coverage]
     if result.llm is not None:
         run["properties"]["llm"] = result.llm.model_dump(mode="json", exclude_none=True)
         if incomplete := llm_incomplete_text(result):
@@ -139,7 +150,7 @@ def _result(
         "ruleId": finding.rule_id,
         "ruleIndex": rule_index,
         "level": LEVEL[finding.severity],
-        "message": {"text": f"{finding.title} (at {finding.evidence.location})"},
+        "message": {"text": _message(finding)},
         "locations": [location],
         "fingerprints": {FINGERPRINT: finding.id},
         "partialFingerprints": {FINGERPRINT: finding.id},
@@ -154,6 +165,12 @@ def _result(
             **({"chain": finding.chain.model_dump(mode="json")} if finding.chain else {}),
         },
     }
+
+
+def _message(finding: Finding) -> str:
+    more = more_matches_text(finding)
+    where = finding.evidence.location + (f", {more}" if more else "")
+    return f"{finding.title} (at {where})"
 
 
 def _artifact_uri(target: Target) -> str | None:

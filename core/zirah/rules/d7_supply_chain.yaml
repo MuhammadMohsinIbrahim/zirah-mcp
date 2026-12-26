@@ -1,0 +1,21 @@
+# D7 supply chain (static): how an extension bundle is packed.
+#
+# Dependency checks follow in a later release.
+rules:
+  - id: D7-UNSAFE-PATH
+    module: D7
+    severity: high
+    confidence: high
+    owasp: [MCP04]
+    title: File name points outside the extension folder
+    remediation: >-
+      Do not install this bundle. A file named like this can be written outside the extension's
+      own folder and replace other files. If you made the bundle, pack it again with the official
+      tool.
+    kind: regex
+    surfaces: [file_names]
+    patterns:
+      - '(?:^|[/\\])\.\.(?:[/\\]|$)'
+      - '^[/\\]'
+      - '^[A-Za-z]:'
+      - '\x00'

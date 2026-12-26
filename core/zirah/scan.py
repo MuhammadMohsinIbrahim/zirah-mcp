@@ -16,18 +16,31 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from zirah.analyzers import bundle_files
 from zirah.analyzers.base import Analyzer, ScanContext, discover_analyzers
+from zirah.analyzers.bundle_files import FileCheck, check_files
 from zirah.analyzers.common import redact_target
+from zirah.coverage import bundle_coverage
 from zirah.discover import DiscoveredServer
 from zirah.egress import remote_label
 from zirah.judge import Judge
 from zirah.llm.base import LlmClient
 from zirah.loaders import Loaded, LoaderError, load_static
+from zirah.loaders.bundle import SUFFIXES, Bundle, is_bundle, load_bundle
 from zirah.loaders.http import HttpTransportName, load_http
 from zirah.loaders.stdio import load_stdio
-from zirah.models import Engine, Finding, Manifest, Module, ScanResult, ScanSession, TargetKind
+from zirah.models import (
+    BundleInfo,
+    Engine,
+    Finding,
+    Manifest,
+    Module,
+    ScanResult,
+    ScanSession,
+    TargetKind,
+)
 from zirah.rulepack import RulePack, load_rulepack
-from zirah.scoring import Score, score
+from zirah.scoring import NOTHING_INSPECTED, Score, score
 
 MAX_WORKERS = 8
 """Upper bound on analyzers running at the same time."""
@@ -66,17 +79,19 @@ class Scan:
 
     @property
     def complete(self) -> bool:
-        """Whether every analyzer ran. An incomplete scan may miss findings."""
-        return not self.failures
+        """Whether every check ran on everything it is made for. An incomplete scan may miss
+        findings. Areas Zirah has no check for do not count; the coverage names them."""
+        return not self.failures and not self.result.incomplete_gaps
 
 
 def target_kind(target: str, args: Sequence[str] = ()) -> TargetKind:
-    """How ``target`` will be loaded: a URL is remote, an existing file (or any ``.json``
-    path) is a static manifest, and anything else is a command to run over stdio."""
+    """How ``target`` will be loaded: a URL is remote, an existing file (or any ``.json``,
+    ``.mcpb`` or ``.dxt`` path) is read from disk, and anything else is a command to run
+    over stdio."""
     if _URL.match(target):
         return TargetKind.HTTP
     path = Path(target)
-    if not args and (path.is_file() or path.suffix.lower() == ".json"):
+    if not args and (path.is_file() or path.suffix.lower() in (".json", *SUFFIXES)):
         return TargetKind.STATIC
     return TargetKind.STDIO
 
@@ -98,7 +113,8 @@ def load_target(
             raise LoaderError(f"{label}: extra arguments only apply to stdio commands")
         return load_http(target, transport=transport)
     if kind is TargetKind.STATIC:
-        return load_static(Path(target))
+        path = Path(target)
+        return load_bundle(path) if is_bundle(path) else load_static(path)
     return load_stdio(target, args, allow_exec=allow_exec)
 
 
@@ -130,7 +146,23 @@ def scan_loaded(
     started_at: datetime | None = None,
     llm: LlmClient | None = None,
 ) -> Scan:
-    """Scan an already loaded target with ``analyzers`` (default: every discovered one)."""
+    """Scan an already loaded target with ``analyzers`` (default: every discovered one). The
+    files of an extension bundle are always checked, and the bundle is closed afterwards."""
+    try:
+        return _scan_loaded(loaded, rules, analyzers, clock, started_at, llm)
+    finally:
+        if loaded.bundle is not None:
+            loaded.bundle.close()
+
+
+def _scan_loaded(
+    loaded: Loaded,
+    rules: RulePack | None,
+    analyzers: Sequence[type[Analyzer]] | None,
+    clock: Clock,
+    started_at: datetime | None,
+    llm: LlmClient | None,
+) -> Scan:
     started_at = started_at or clock()
     pack = rules if rules is not None else load_rulepack()
     classes = discover_analyzers() if analyzers is None else list(analyzers)
@@ -140,7 +172,7 @@ def scan_loaded(
         raise ScanError("no analyzers to run")
 
     judge = Judge(llm, pack) if llm is not None else None
-    ctx = ScanContext(target=loaded.target, rules=pack, llm=llm, judge=judge)
+    ctx = ScanContext(target=loaded.target, rules=pack, llm=llm, judge=judge, texts=loaded.texts)
     manifest_sha256 = loaded.manifest.sha256()
     with ThreadPoolExecutor(max_workers=min(len(classes), MAX_WORKERS)) as pool:
         futures = [pool.submit(_run, cls, loaded.manifest, ctx) for cls in classes]
@@ -168,21 +200,37 @@ def scan_loaded(
         for finding in outcome:
             findings.setdefault(finding.id, finding)
 
+    bundle = loaded.bundle
+    checked = _check_bundle(bundle, pack) if bundle is not None else None
+    if isinstance(checked, AnalyzerFailure):
+        failures.append(checked)
+        checked = None
+    for finding in checked.findings if checked is not None else ():
+        findings.setdefault(finding.id, finding)
+
     deduped = tuple(findings.values())
     scored = score(deduped)
+    unread = bundle is not None and bundle.manifest_sha256 is None
+    trust_score, grade = NOTHING_INSPECTED if unread else (scored.trust_score, scored.grade)
     result = ScanResult(
         # Secrets in the command line and the path of a URL stay out of every report.
         target=redact_target(loaded.target, pack.for_module(Module.D4)),
         manifest_sha256=manifest_sha256,
         rulepack_version=pack.version,
         findings=deduped,
-        trust_score=scored.trust_score,
-        grade=scored.grade,
+        trust_score=trust_score,
+        grade=grade,
         started_at=started_at,
         finished_at=clock(),
         engines_used=engines,
         llm=judge.info(complete=llm_complete) if judge and llm_tried else None,
-        score_breakdown=scored.breakdown,
+        score_breakdown=None if unread else scored.breakdown,
+        bundle=_bundle_info(bundle) if bundle is not None else None,
+        coverage=(
+            bundle_coverage(bundle, checked.skipped if checked else None, llm=llm_tried)
+            if bundle is not None
+            else ()
+        ),
     )
     fired = {finding.rule_id for finding in deduped}
     return Scan(
@@ -195,6 +243,21 @@ def scan_loaded(
             for rule in sorted(pack.rules, key=lambda r: r.id)
             if rule.id in fired and rule.references
         ),
+    )
+
+
+def _check_bundle(bundle: Bundle, pack: RulePack) -> FileCheck | AnalyzerFailure:
+    try:
+        return check_files(bundle, pack)
+    except Exception as exc:  # like an analyzer: the rest of the report is still useful
+        return AnalyzerFailure(bundle_files.NAME, f"{type(exc).__name__}: {exc}")
+
+
+def _bundle_info(bundle: Bundle) -> BundleInfo:
+    return BundleInfo(
+        sha256=bundle.sha256,
+        manifest_json_sha256=bundle.manifest_sha256,
+        files=len(bundle.names) or None,
     )
 
 

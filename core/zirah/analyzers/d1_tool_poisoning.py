@@ -20,6 +20,11 @@ class ToolPoisoning(RuleAnalyzer):
 
     def analyze(self, manifest: Manifest, ctx: ScanContext) -> list[Finding]:
         chains = evidence_chains(
-            ctx.rules.chain_rules(self.module), ctx.rules, manifest, ctx.target, self.engine
+            ctx.rules.chain_rules(self.module),
+            ctx.rules,
+            manifest,
+            ctx.target,
+            self.engine,
+            ctx.texts,
         )
         return self.match_rules(manifest, ctx) + chains

@@ -86,6 +86,10 @@ class Surface(StrEnum):
     """The server name and version."""
     TARGET = "target"
     """The target's location and arguments (not part of the manifest)."""
+    FILES = "files"
+    """The text of each file in an extension bundle."""
+    FILE_NAMES = "file_names"
+    """The name of each entry in an extension bundle, as written in the archive."""
 
 
 MANIFEST_SURFACES: tuple[Surface, ...] = (
@@ -117,6 +121,12 @@ class Rule(BaseModel):
     ``surfaces`` limits where the rule looks, e.g. only tool descriptions and schemas, so a
     phrase judged by two modules in different places is reported once.
 
+    ``file_patterns`` replace ``patterns`` for the ``files`` surface, where source code makes a
+    looser pattern match too much.
+
+    ``literals`` speed up a search in files. Each match must contain at least one of them, so
+    a file without any is searched for these plain strings only.
+
     ``min_entropy`` (bits per character) is for secret rules: a match only counts when the
     secret it captured is at least that random, which keeps placeholders like
     ``sk-xxxxxxxxxxxxxxxxxxxxxxxx`` out of the findings.
@@ -136,22 +146,39 @@ class Rule(BaseModel):
     ignore_case: bool = True
     surfaces: Annotated[tuple[Surface, ...], Field(min_length=1)] = MANIFEST_SURFACES
     min_entropy: Annotated[float, Field(gt=0)] | None = None
+    file_patterns: tuple[NonEmptyStr, ...] = ()
+    literals: tuple[NonEmptyStr, ...] = ()
     references: tuple[Reference, ...] = ()
     """Links for people who want to read more. Shown in reports, never opened by Zirah."""
 
     _pattern: re.Pattern[str] = PrivateAttr()
+    _file_pattern: re.Pattern[str] = PrivateAttr()
 
     @model_validator(mode="after")
     def _check_and_compile(self) -> Rule:
         prefix = self.id.split("-", 1)[0]
         if prefix != self.module.value:
             raise ValueError(f"id prefix {prefix!r} does not match module {self.module.value!r}")
+        if (self.file_patterns or self.literals) and (
+            self.kind != "regex" or Surface.FILES not in self.surfaces
+        ):
+            raise ValueError("file_patterns and literals need a regex rule for files")
+        if self.literals and self.ignore_case:
+            raise ValueError("literals need ignore_case: false")
         self._pattern = _compile(self)
+        self._file_pattern = (
+            _compile(self, self.file_patterns) if self.file_patterns else self._pattern
+        )
         return self
 
     @property
     def pattern(self) -> re.Pattern[str]:
         return self._pattern
+
+    @property
+    def file_pattern(self) -> re.Pattern[str]:
+        """The pattern for the text of a file: ``file_patterns``, or ``patterns`` without any."""
+        return self._file_pattern
 
     def finditer(self, text: str) -> Iterator[re.Match[str]]:
         """All non-overlapping matches of this rule in ``text``."""
@@ -172,7 +199,8 @@ def secret_spans(match: re.Match[str]) -> list[tuple[int, int]]:
     return sorted(spans) or [match.span()]
 
 
-def _compile(rule: Rule) -> re.Pattern[str]:
+def _compile(rule: Rule, patterns: Sequence[str] | None = None) -> re.Pattern[str]:
+    patterns = rule.patterns if patterns is None else patterns
     flags = re.IGNORECASE if rule.ignore_case else 0
     if rule.kind == "llm":
         bad = [p for p in rule.patterns if not _CATEGORY.fullmatch(p)]
@@ -185,7 +213,7 @@ def _compile(rule: Rule) -> re.Pattern[str]:
             raise ValueError(f"chain entries must be asset ids (kebab-case), got {bad[0]!r}")
         return re.compile(r"(?!)")  # matches nothing: the chain analyzer reports these
     if rule.kind == "regex":
-        source = "|".join(f"(?:{p})" for p in rule.patterns)
+        source = "|".join(f"(?:{p})" for p in patterns)
     elif rule.kind == "keywords":
         # \b only makes sense next to word characters; keep phrases like "<IMPORTANT>" exact.
         parts = []

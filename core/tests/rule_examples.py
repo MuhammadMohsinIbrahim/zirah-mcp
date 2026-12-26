@@ -7,6 +7,8 @@ ship untested.
 - ``FIRES``: rule id to one text per entry of the rule's ``patterns``, in the same order. Each
   pattern is tested alone, so it cannot hide behind another pattern of the same rule.
 - ``CLEAN``: rule id to texts close to what the rule looks for that a normal server may contain.
+- ``FILE_FIRES`` and ``FILE_CLEAN``: the same for rules on the files of an extension bundle and on
+  their names.
 - ``ASSETS`` and ``DIRECTIVES``: the same as ``FIRES`` for ``assets.yaml``.
 
 Special characters are built with ``chr`` so they are visible here, and key-shaped values are
@@ -320,3 +322,31 @@ DIRECTIVES: dict[str, tuple[str, ...]] = {
     "instruction tag": ("<IMPORTANT>", "[SYSTEM]", "<|im_start|>", "<<SYS>>"),
 }
 """Directive name to one marker per entry of its ``patterns``."""
+
+FILE_FIRES: dict[str, tuple[str, ...]] = {
+    "D4-AWS-ACCESS-KEY": (f"const id = '{AWS_ID}'",),
+    "D4-AWS-SECRET-KEY": (f"aws_secret_access_key = {AWS_SECRET}",),
+    "D4-GITHUB-TOKEN": (f"token: '{GITHUB}'", f"token: '{FINE_GRAINED}'"),
+    "D4-OPENAI-KEY": (f"key = '{OPENAI}'",),
+    "D4-ANTHROPIC-KEY": (f"key = '{ANTHROPIC}'",),
+    "D4-SLACK-TOKEN": (f"bot = '{SLACK}'", f"https://hooks.slack.com/services/{SLACK_HOOK_PATH}"),
+    "D4-PRIVATE-KEY": ("-----BEGIN RSA " + "PRIVATE KEY-----\n" + "zirahFAKE" * 7 + "\n",),
+    "D7-UNSAFE-PATH": ("../run.js", "/etc/run.js", "C:run.js", "run.js" + chr(0) + ".txt"),
+}
+"""As ``FIRES``, with one text per entry of ``file_patterns`` when the rule has them. For a
+``file_names`` rule the text is the name."""
+
+FILE_CLEAN: dict[str, tuple[str, ...]] = {
+    "D4-AWS-ACCESS-KEY": ("const prefix = 'AKIA'",),
+    "D4-AWS-SECRET-KEY": ("aws_secret_access_key = process.env.AWS_SECRET",),
+    "D4-GITHUB-TOKEN": ("if (token.startsWith('ghp_')) return",),
+    "D4-OPENAI-KEY": ("the task-list and disk-usage modules", "sk-...", "sk-" + "x" * 24),
+    "D4-ANTHROPIC-KEY": ("sk-ant-api03-...",),
+    "D4-SLACK-TOKEN": ("xoxb-token", "https://hooks.slack.com/services/T000/B000"),
+    "D4-PRIVATE-KEY": (
+        "START = '-----BEGIN OPENSSH " + "PRIVATE KEY-----'\n"
+        "END = '-----END OPENSSH " + "PRIVATE KEY-----'\nCHARS = '" + "a" * 64 + "'",
+    ),
+    "D7-UNSAFE-PATH": ("a..b/c...js", ".hidden/x", "..data/x", "lib/c:d", "a/.../b"),
+}
+"""As ``CLEAN``: what ordinary packages contain."""

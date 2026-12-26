@@ -108,5 +108,5 @@ def test_a_scanned_server_cannot_add_references() -> None:
 
 def test_json_report_is_unchanged() -> None:
     data = json.loads(json_report.render(run(ATTACK)))
-    assert data["schema_version"] == "0.3"
+    assert data["schema_version"] == "0.4"
     assert "references" not in json.dumps(data)

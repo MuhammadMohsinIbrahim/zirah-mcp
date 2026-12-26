@@ -24,6 +24,16 @@ def shannon_entropy(value: str) -> float:
     return -sum(n / total * math.log2(n / total) for n in counts.values()) if total else 0.0
 
 
+def random_enough(rule: Rule, match: re.Match[str]) -> bool:
+    """Whether every secret in ``match`` has the entropy the rule asks for."""
+    if rule.min_entropy is None:
+        return True
+    return all(
+        shannon_entropy(match.string[start:end]) >= rule.min_entropy
+        for start, end in secret_spans(match)
+    )
+
+
 class Secrets(RuleAnalyzer):
     name = "d4-secrets"
     module = Module.D4
@@ -34,12 +44,7 @@ class Secrets(RuleAnalyzer):
     def accept(
         self, rule: Rule, match: re.Match[str], field: TextField, manifest: Manifest
     ) -> bool:
-        if rule.min_entropy is None:
-            return True
-        return all(
-            shannon_entropy(match.string[start:end]) >= rule.min_entropy
-            for start, end in secret_spans(match)
-        )
+        return random_enough(rule, match)
 
     def snippet(self, rule: Rule, match: re.Match[str], secrets: Sequence[Span]) -> str:
         return redact_match(match)

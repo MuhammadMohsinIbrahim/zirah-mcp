@@ -28,14 +28,24 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ### Added
 
+- `zirah scan` checks Claude Desktop extension bundles (`.mcpb`, `.dxt`) before you install them.
+  It reads the bundle in memory, does not unpack it to disk and does not run anything in it. It
+  checks the tools, prompts, commands, settings and translations, searches the bundled files for
+  keys and tokens, and refuses archives that apps could read in different ways.
+- New rule `D7-UNSAFE-PATH`: a file name in a bundle that points outside the extension folder. Rule
+  pack 2026.12.3.
+- Reports on bundles say what was not checked and why. If a limit, an encrypted file or an archive
+  inside the bundle kept something from the checks, the exit code is 2.
+- Report schema 0.4 adds three fields and changes no old one: `bundle` (the SHA-256 of the bundle
+  and of its `manifest.json`), `coverage`, and `more_matches` in each finding. For other targets
+  `bundle` is null, `coverage` is empty and `more_matches` is 0.
 - `discover` shows the config file each server came from and, for Claude Desktop, the type of
   install. It warns when Claude Desktop config files list different servers.
 - `discover` and `scan --all` name files without servers and clients without a config file,
   and list every path checked when no server is found.
 - `discover --format json` has the new fields `files`, `paths_checked`, `not_found` and, for
   each server, `install`.
-- `discover` and `scan --all` say that Claude Desktop extensions (`.dxt`, `.mcpb`) are not
-  checked yet.
+- `discover` and `scan --all` say that installed Claude Desktop extensions are not checked yet.
 - Terminal and Markdown reports end with a References section: links to read more about the
   rules that fired. SARIF has the same links in the rule help. JSON reports do not change.
 
