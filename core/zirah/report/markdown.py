@@ -20,11 +20,15 @@ from zirah.report.common import (
     LocationGroup,
     cap_explanation,
     chain_text,
+    coverage_incomplete_text,
+    coverage_text,
     describe_location,
     display_snippet,
     escape_text,
     group_by_location,
     llm_incomplete_text,
+    more_matches_text,
+    no_findings_text,
     one_line,
     score_formula,
     score_text,
@@ -68,9 +72,13 @@ def render(scan: Scan) -> str:
     if incomplete:
         lines += [f"> **Warning:** {incomplete}", ""]
     lines += [
-        GRADE_MEANING[result.grade] if result.findings else "No findings.",
+        GRADE_MEANING[result.grade] if result.findings else no_findings_text(result),
         "",
     ]
+    if covered := coverage_text(result):
+        lines += [covered, ""]
+    if partial := coverage_incomplete_text(result):
+        lines += [f"> **Warning:** {partial}", ""]
     lines += _summary(scan)
 
     groups = group_by_location(result.findings, scan.score)
@@ -111,6 +119,8 @@ def _summary(scan: Scan) -> list[str]:
         ("Engines", ", ".join(result.engines_used)),
         ("Zirah", md_text(result.zirah_version)),
     ]
+    if result.bundle is not None:
+        rows.append(("Bundle SHA-256", md_code(result.bundle.sha256, in_table=True)))
     lines = ["| | |", "|---|---|", *(f"| {k} | {v} |" for k, v in rows), ""]
 
     cap = cap_explanation(scan.score)
@@ -143,6 +153,9 @@ def _location(scan: Scan, group: LocationGroup) -> list[str]:
         evidence = md_text(SAME_TEXT) if snippet == previous else _span(snippet)
         lines.append(f"  - Evidence: {evidence}")
         previous = snippet
+        more = more_matches_text(finding)
+        if more:
+            lines.append(f"  - {more}")
         chain = chain_text(finding)
         if chain:
             lines.append(f"  - Chain: {md_text(chain)}")

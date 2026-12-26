@@ -121,16 +121,21 @@ def _tool_name_pattern(name: str) -> re.Pattern[str]:
 
 
 def evidence_chains(
-    rules: Sequence[Rule], pack: RulePack, manifest: Manifest, target: Target, engine: Engine
+    rules: Sequence[Rule],
+    pack: RulePack,
+    manifest: Manifest,
+    target: Target,
+    engine: Engine,
+    texts: Sequence[TextField] = (),
 ) -> list[Finding]:
-    """The findings of the ``chain`` ``rules`` in ``manifest``: at most one per rule and
-    location, for the strongest asset named there."""
+    """The findings of the ``chain`` ``rules`` in ``manifest`` and ``texts``: at most one per
+    rule and location, for the strongest asset named there."""
     catalog = pack.catalog
     if catalog is None or not rules:
         return []
     secret_rules = pack.for_module(Module.D4)
     findings: list[Finding] = []
-    for field in iter_text(manifest, target):
+    for field in (*iter_text(manifest, target), *texts):
         for rule in rules:
             if field.surface not in rule.surfaces:
                 continue

@@ -38,6 +38,10 @@ from zirah.models import (
 MAX_SCORE: Final = 100
 """The score of a target with no findings."""
 
+NOTHING_INSPECTED: Final = (0, Grade.F)
+"""Score and grade of a target that could not be read at all. The lowest values are the safe
+choice: a program that only looks at the grade must not take the target for a good one."""
+
 SEVERITY_WEIGHT: Final[dict[Severity, float]] = {
     Severity.CRITICAL: 40.0,
     Severity.HIGH: 20.0,

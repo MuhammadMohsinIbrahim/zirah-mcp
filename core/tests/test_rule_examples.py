@@ -31,6 +31,7 @@ from zirah.scan import scan_loaded
 PACK = load_rulepack()
 CATALOG = PACK.catalog
 RULES = {rule.id: rule for rule in PACK.rules}
+TEXT_RULES = [r for r in PACK.rules if set(r.surfaces) - {Surface.FILES, Surface.FILE_NAMES}]
 STATIC: dict[Module, type[Analyzer]] = {
     Module.D1: ToolPoisoning,
     Module.D2: PromptInjection,
@@ -89,13 +90,14 @@ def run(
 
 
 def test_every_rule_pattern_has_an_example() -> None:
-    expected = {rule.id: len(rule.patterns) for rule in PACK.rules}
+    """Rules that only look at the files of a bundle are tested in ``test_scan_bundle.py``."""
+    expected = {rule.id: len(rule.patterns) for rule in TEXT_RULES}
     assert {rule_id: len(texts) for rule_id, texts in FIRES.items()} == expected, WHERE
 
 
 def test_every_text_rule_has_a_clean_example() -> None:
     """LLM rules are left out: their verdict comes from the model, not from the rule."""
-    assert set(CLEAN) == {rule.id for rule in PACK.rules if rule.kind != "llm"}, WHERE
+    assert set(CLEAN) == {rule.id for rule in TEXT_RULES if rule.kind != "llm"}, WHERE
     assert all(CLEAN.values())
 
 
@@ -112,7 +114,7 @@ def test_every_asset_and_directive_pattern_has_an_example() -> None:
 
 @pytest.mark.parametrize(
     ("rule_id", "index"),
-    [(rule.id, index) for rule in PACK.rules for index in range(len(rule.patterns))],
+    [(rule.id, index) for rule in TEXT_RULES for index in range(len(rule.patterns))],
 )
 def test_each_pattern_finds_its_example_alone(rule_id: str, index: int) -> None:
     rule = only_pattern(RULES[rule_id], index)

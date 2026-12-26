@@ -8,14 +8,17 @@ of acting on the terminal or the page. Secrets are already redacted by the analy
 from __future__ import annotations
 
 import io
+import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from rich.console import Console, RenderableType
 
+from zirah.analyzers.bundle_files import ARCHIVE_PREFIX
 from zirah.analyzers.common import TARGET_PREFIX
 from zirah.models import (
+    CoverageGap,
     Finding,
     Grade,
     LlmReason,
@@ -55,6 +58,10 @@ GRADE_MEANING: dict[Grade, str] = {
     Grade.F: "Severe findings. Do not use this server until they are fixed.",
 }
 
+NO_FINDINGS = "No findings."
+NO_FINDINGS_IN_BUNDLE = "No issues found in what was checked."
+NOTHING_CHECKED = "Nothing was checked, so this says nothing about whether the bundle is safe."
+
 LLM_INCOMPLETE = "LLM review incomplete"
 
 LLM_REASON: dict[LlmReason, str] = {
@@ -65,6 +72,9 @@ LLM_REASON: dict[LlmReason, str] = {
     LlmReason.REDACTION_FAILED: "secrets could not be redacted, so nothing was sent",
     LlmReason.INTERNAL_ERROR: "the review stopped on an internal error",
 }
+
+_FILE_LINE = re.compile(r":\d+$")
+"""The end of a location in a file: ``<path>:<line>``."""
 
 _HIDDEN_CATEGORIES = {"Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp"}
 _NAMED_ESCAPES = {"\n": "n", "\r": "r", "\t": "t"}
@@ -143,6 +153,8 @@ def describe_location(location: str, manifest: Manifest) -> str:
 
     Falls back to the raw location when it does not point into ``manifest``.
     """
+    if _FILE_LINE.search(location) or location.startswith(ARCHIVE_PREFIX):
+        return location
     if location.startswith(TARGET_PREFIX):
         rest = location.removeprefix(TARGET_PREFIX)
         return {"/location": "target location", "/args": "target arguments"}.get(rest, location)
@@ -229,6 +241,45 @@ def score_text(result: ScanResult) -> str:
     if notes:
         text += f" ({notes} info note{'' if notes == 1 else 's'})"
     return text
+
+
+def more_matches_text(finding: Finding) -> str | None:
+    count = finding.more_matches
+    if not count:
+        return None
+    return f"{count} more match{'' if count == 1 else 'es'} in this file"
+
+
+def no_findings_text(result: ScanResult) -> str:
+    if result.nothing_inspected:
+        return NOTHING_CHECKED
+    return NO_FINDINGS_IN_BUNDLE if result.coverage else NO_FINDINGS
+
+
+def coverage_text(result: ScanResult) -> str | None:
+    """What was not checked, on one line, or ``None`` when the result makes no statement."""
+    if not result.coverage:
+        return None
+    gaps = [gap for area in result.coverage for gap in area.gaps]
+    return f"Not checked: {_gap_list(gaps)}." if gaps else "Everything was checked."
+
+
+def coverage_incomplete_text(result: ScanResult) -> str | None:
+    """What this target kept from the checks, or ``None`` when nothing did."""
+    gaps = result.incomplete_gaps
+    if not gaps:
+        return None
+    return f"The scan is incomplete, so it may miss findings: {_gap_list(gaps)}."
+
+
+def _gap_list(gaps: Sequence[CoverageGap]) -> str:
+    texts = [gap.detail + (f" ({gap.count})" if gap.examples else "") for gap in gaps]
+    return ", ".join(dict.fromkeys(texts))
+
+
+def next_command(result: ScanResult) -> str:
+    """The command that shows the whole coverage list, with file names and reason codes."""
+    return f"zirah scan {target_label(result.target)} --format json"
 
 
 def llm_incomplete_text(result: ScanResult) -> str | None:

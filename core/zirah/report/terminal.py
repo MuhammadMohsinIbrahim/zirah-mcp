@@ -13,7 +13,7 @@ from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
-from zirah.models import Grade, Severity
+from zirah.models import Grade, ScanResult, Severity
 from zirah.report import common
 from zirah.report.common import (
     GRADE_MEANING,
@@ -21,11 +21,16 @@ from zirah.report.common import (
     LocationGroup,
     cap_explanation,
     chain_text,
+    coverage_incomplete_text,
+    coverage_text,
     describe_location,
     display_snippet,
     escape_text,
     group_by_location,
     llm_incomplete_text,
+    more_matches_text,
+    next_command,
+    no_findings_text,
     one_line,
     score_formula,
     score_text,
@@ -115,7 +120,8 @@ def _header(scan: Scan) -> RenderableType:
         noun = "finding" if len(findings) == 1 else "findings"
         lines.append(f"{len(findings)} {noun} at {where}: {counts}\n")
     else:
-        lines.append("No findings.\n")
+        lines.append(no_findings_text(result) + "\n")
+    lines.append(_coverage(result))
 
     for failure in scan.failures:
         lines.append(
@@ -124,6 +130,20 @@ def _header(scan: Scan) -> RenderableType:
             style="bold yellow",
         )
     return lines
+
+
+def _coverage(result: ScanResult) -> Text:
+    """What was not checked, and where to read more. Empty for targets without a statement."""
+    text = Text()
+    covered, incomplete = coverage_text(result), coverage_incomplete_text(result)
+    if covered:
+        text.append(covered + "\n")
+    if incomplete:
+        text.append(incomplete + "\n", style="bold yellow")
+    if covered:
+        text.append("Next: ", style="dim")
+        text.append(escape_text(next_command(result)) + "\n")
+    return text
 
 
 def _location(scan: Scan, group: LocationGroup) -> RenderableType:
@@ -146,6 +166,9 @@ def _location(scan: Scan, group: LocationGroup) -> RenderableType:
         else:
             body.append(snippet + "\n", style="italic")
         previous = snippet
+        more = more_matches_text(finding)
+        if more:
+            body.append(more + "\n", style="dim")
         chain = chain_text(finding)
         if chain:
             body.append(chain + "\n", style="dim")

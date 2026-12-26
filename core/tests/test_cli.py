@@ -72,7 +72,7 @@ def test_json_format_is_the_scan_result_contract() -> None:
     assert code == EXIT_CLEAN
     result = ScanResult.model_validate_json(out)
     assert result.grade == "F"
-    assert json.loads(out)["schema_version"] == "0.3"
+    assert json.loads(out)["schema_version"] == "0.4"
 
 
 @pytest.mark.parametrize("fmt", ["json", "terminal"])

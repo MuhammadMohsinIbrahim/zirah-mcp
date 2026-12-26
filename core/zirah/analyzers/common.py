@@ -89,7 +89,7 @@ def iter_text(manifest: Manifest, target: Target | None = None) -> Iterator[Text
         ]
 
     for path, value, surface in fields:
-        yield from _walk(value, path, surface)
+        yield from walk_text(value, path, surface)
 
     if target is not None:
         yield TextField(f"{TARGET_PREFIX}/location", target.location, Surface.TARGET)
@@ -97,7 +97,8 @@ def iter_text(manifest: Manifest, target: Target | None = None) -> Iterator[Text
             yield TextField(f"{TARGET_PREFIX}/args", " ".join(target.args), Surface.TARGET)
 
 
-def _walk(value: Any, path: tuple[str | int, ...], surface: Surface) -> Iterator[TextField]:
+def walk_text(value: Any, path: tuple[str | int, ...], surface: Surface) -> Iterator[TextField]:
+    """Every non-empty string in the JSON ``value``, keys included. ``path`` is its place."""
     if isinstance(value, str):
         if value:
             yield TextField(json_pointer(*path), value, surface)
@@ -106,10 +107,10 @@ def _walk(value: Any, path: tuple[str | int, ...], surface: Surface) -> Iterator
             child = (*path, str(key))
             if key:
                 yield TextField(json_pointer(*child), str(key), surface)
-            yield from _walk(item, child, surface)
+            yield from walk_text(item, child, surface)
     elif isinstance(value, Sequence):
         for index, item in enumerate(value):
-            yield from _walk(item, (*path, index), surface)
+            yield from walk_text(item, (*path, index), surface)
 
 
 Span = tuple[int, int]
@@ -222,6 +223,21 @@ def redact_target(target: Target, rules: Sequence[Rule]) -> Target:
     return target.model_copy(update={"location": location, "args": tuple(args)})
 
 
+def rule_finding(rule: Rule, location: str, snippet: str, engine: Engine) -> Finding:
+    """A finding with everything the rule says about itself."""
+    return Finding(
+        module=rule.module,
+        rule_id=rule.id,
+        severity=rule.severity,
+        confidence=rule.confidence,
+        owasp=rule.owasp,
+        title=rule.title,
+        evidence=Evidence(location=location, snippet=snippet),
+        remediation=rule.remediation,
+        engine=engine,
+    )
+
+
 class RuleAnalyzer(Analyzer):
     """An analyzer whose detections all come from its module's YAML rules.
 
@@ -247,7 +263,7 @@ class RuleAnalyzer(Analyzer):
         secret_rules = ctx.rules.for_module(Module.D4)
         remote = ctx.target.kind is TargetKind.HTTP
         findings: list[Finding] = []
-        for field in iter_text(manifest, ctx.target):
+        for field in (*iter_text(manifest, ctx.target), *ctx.texts):
             norm = normalize(field.text) if self.match_nfkc else None
             for rule, pattern in rules:
                 if field.surface not in rule.surfaces:
@@ -315,14 +331,4 @@ class RuleAnalyzer(Analyzer):
         return context_snippet(match.string, match.start(), match.end(), keep_whole=secrets)
 
     def _finding(self, rule: Rule, field: TextField, snippet: str) -> Finding:
-        return Finding(
-            module=rule.module,
-            rule_id=rule.id,
-            severity=rule.severity,
-            confidence=rule.confidence,
-            owasp=rule.owasp,
-            title=rule.title,
-            evidence=Evidence(location=field.location, snippet=snippet),
-            remediation=rule.remediation,
-            engine=self.engine,
-        )
+        return rule_finding(rule, field.location, snippet, self.engine)

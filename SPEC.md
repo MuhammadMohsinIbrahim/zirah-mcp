@@ -45,7 +45,7 @@ Beyond MCP: **Agent Skills** (SKILL.md bundles) and **A2A Agent Cards** use the 
 | D4 | Secrets & token mismanagement (hard-coded keys, tokens in args/logs) | MCP01 | static | v0.1 |
 | D5 | Dangerous sinks in source: shell/eval/path traversal/SSRF dataflow | MCP05 | code analysis (Semgrep rules) | v0.2 |
 | D6 | Capability profile & blast radius (fs/network/exec/cred access → score). **Static half** v0.2, **dynamic half** with the sandbox in v0.4 | MCP02 | static / dynamic | v0.2 / v0.4 |
-| D7 | Supply chain: dependency CVEs (OSV), typosquats, install scripts, maintainer change, provenance | MCP04 | metadata | v0.2 |
+| D7 | Supply chain: unsafe file names in extension bundles (v0.1), dependency CVEs (OSV), typosquats, install scripts, maintainer change, provenance (v0.2) | MCP04 | static / metadata | v0.1 / v0.2 |
 | D8 | **Dynamic detonation:** canary leaks, unexpected egress, fs writes, process spawn | MCP03/04/05 | sandbox | v0.4 |
 | D9 | Response poisoning: tool outputs that carry injection (fetches untrusted content) | MCP06 | sandbox + LLM | v0.4 |
 | D10 | **Rug-pull / manifest drift** across versions and sessions | MCP03/04 | registry diff | v0.3 |
@@ -112,7 +112,7 @@ Everything depends on this; it lives in `core/zirah/models.py`.
 ```
 Finding     { id, module (D1..D14), rule_id, severity, confidence, owasp[1..],
               title, evidence {location, snippet≤2000 chars}, remediation,
-              engine (static|llm|dynamic),
+              engine (static|llm|dynamic), more_matches,
               chain {asset_id, source, directive[], sink[]} | null }
 ScanResult  { schema_version, target, manifest_sha256, zirah_version, rulepack_version,
               findings[], trust_score (0–100, 100 = no findings above INFO), grade (A–F),
@@ -121,7 +121,10 @@ ScanResult  { schema_version, target, manifest_sha256, zirah_version, rulepack_v
                    status (complete|incomplete), reason | null} | null,
               score_breakdown {deductions[], total_points, deducted_points,
                                uncapped_score, cap} | null,
-              signature }                                  (schema_version "0.3")
+              bundle {sha256, manifest_json_sha256, files} | null,
+              coverage[] {area, status (inspected|partial|not_inspected),
+                          gaps[] {reason, detail, count, examples[]}},
+              signature }                                  (schema_version "0.4")
 ScanSession { results[] }                                   (v0.1, for scan --all)
 ```
 **Trust score:** 0–100, where 100 means no findings above INFO. INFO findings are notes: they are listed and cost no points. Grades: **A ≥ 90, B ≥ 75, C ≥ 60, D ≥ 40, F < 40**. Thresholds and weights are defined in `scoring.py` only.
@@ -129,6 +132,8 @@ ScanSession { results[] }                                   (v0.1, for scan --al
 **Evidence chain:** `D1-SENSITIVE-FILE-ACCESS` starts from the data, not from a verb. Its `chain` records the asset named in the text (source, from `rules/assets.yaml`), the markers that tell the model to act (directive) and the places the data could go (sink). Source only gives the asset's level (INFO or LOW), two signals give HIGH, all three give CRITICAL.
 
 **LLM review:** `llm` is set when a review was tried. `engines_used` lists `llm` only when the review finished. An incomplete review has one of these reasons: `timeout`, `connection`, `http_error`, `invalid_reply`, `redaction_failed`, `internal_error`.
+
+**Extension bundles:** a `.mcpb` or `.dxt` file is read in memory, one file at a time. It is never unpacked to disk, and nothing in it is run. The tools, prompts and recorded server answers in its `manifest.json` become the `Manifest`; every other text in it (commands, settings, translations) is checked with the same rules. Rules with the surface `files` or `file_names` run on the bundled files and their names. An archive that programs could read in different ways is refused. `coverage` lists what was not inspected and why, see [ADR 0001](docs/adr/0001-incomplete-scans-of-bundles.md).
 
 **Remote targets:** the location of an http target is `scheme://host[:port]` and a short hash of its path and query, such as `https://mcp.example.com path#1f0c9a`.
 

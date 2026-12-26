@@ -19,6 +19,7 @@ prints a notice on stderr that names the destination, what is sent and what sele
 | What you run | What is contacted | What is sent |
 |---|---|---|
 | `zirah scan server.json` | Nothing | Nothing. A static manifest is read from disk. |
+| `zirah scan extension.mcpb` (or `.dxt`) | Nothing | Nothing. The bundle is read in memory. It is not unpacked to disk, and nothing in it is run. |
 | `zirah scan --allow-exec <command>` | Nothing directly | Nothing. The command runs on your machine; whatever that server itself does is up to the server (see the `--allow-exec` warning). |
 | `zirah scan https://…` | The URL you give | Standard MCP requests to list tools, prompts and resources, with a `zirah/<version>` User-Agent. No credentials are sent, except a user name and password that you put in the URL yourself. |
 | `zirah discover` | Nothing | Nothing. It only reads local config files; see [What `zirah discover` reads](README.md#what-zirah-discover-reads). |
@@ -36,7 +37,8 @@ cloud provider. Leave it unset (or set it to `none`) to keep scans offline.
 With an LLM selected, Zirah sends the provider the text fields of the scanned manifest
 (tool, prompt and resource names, titles, descriptions and schemas, and the server
 instructions) so it can classify them. It does not send the server's command line,
-arguments, environment, headers or your configs.
+arguments, environment, headers or your configs. For an extension bundle it does not send the
+bundled files, the commands and settings in `manifest.json`, or the translations.
 
 **Secrets matched by zirah's D4 rules are redacted before anything is sent.** Each one is
 replaced with `[REDACTED:<type>]`, for example `[REDACTED:github-token]`; nothing of it is

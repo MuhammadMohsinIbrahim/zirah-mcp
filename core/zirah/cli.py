@@ -5,7 +5,8 @@ Exit codes of ``zirah scan``:
 - 0: no findings at or above ``--fail-on`` (default ``high``; ``none`` never fails)
 - 1: at least one finding at or above ``--fail-on``
 - 2: usage error, the target could not be loaded, the report could not be written, or an
-  analyzer failed (the scan is incomplete, so it cannot be called clean)
+  analyzer failed, or a limit or an unreadable file kept something from the checks (the scan is
+  incomplete, so it cannot be called clean)
 """
 
 from __future__ import annotations
@@ -30,7 +31,13 @@ from zirah.report import discover as discover_report
 from zirah.report import json as json_report
 from zirah.report import markdown, sarif, terminal
 from zirah.report import session as session_report
-from zirah.report.common import LLM_INCOMPLETE, escape_text, llm_incomplete_text, score_text
+from zirah.report.common import (
+    LLM_INCOMPLETE,
+    coverage_incomplete_text,
+    escape_text,
+    llm_incomplete_text,
+    score_text,
+)
 from zirah.scan import Scan, ScanError, scan, scan_all, target_kind
 
 EXIT_CLEAN = 0
@@ -91,7 +98,8 @@ def scan_command(
     target: Annotated[
         str | None,
         typer.Argument(
-            help="Manifest JSON file, server URL, or stdio server command (needs --allow-exec).",
+            help="Manifest JSON file, extension bundle (.mcpb, .dxt), server URL, or stdio server "
+            "command (needs --allow-exec).",
             show_default=False,
         ),
     ] = None,
@@ -208,6 +216,8 @@ def scan_command(
 
     for failure in outcome.failures:
         stderr.print(f"warning: analyzer {failure.analyzer} failed: {failure.error}", markup=False)
+    if incomplete := coverage_incomplete_text(outcome.result):
+        stderr.print(f"warning: {incomplete}", markup=False)
     raise typer.Exit(exit_code(outcome, fail_on))
 
 

@@ -16,6 +16,7 @@ from zirah.models import Engine, Finding, Manifest, Module, Target
 from zirah.rulepack import RulePack
 
 if TYPE_CHECKING:
+    from zirah.analyzers.common import TextField
     from zirah.judge import Judge
 
 
@@ -33,6 +34,8 @@ class ScanContext:
     """The configured LLM, or ``None`` with ``--llm none``. Only LLM analyzers use it."""
     judge: Judge | None = None
     """The scan's LLM judge when an LLM is configured; the LLM analyzers read it."""
+    texts: tuple[TextField, ...] = ()
+    """Text outside the manifest that the static rules check too (see ``Loaded.texts``)."""
 
 
 class AnalyzerError(Exception):

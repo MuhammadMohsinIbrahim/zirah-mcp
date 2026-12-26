@@ -553,7 +553,7 @@ def _scored(*findings: Finding) -> dict[str, Any]:
 
 
 def test_schema_version_is_0_3_and_old_results_are_rejected() -> None:
-    assert SCHEMA_VERSION == "0.3"
+    assert SCHEMA_VERSION == "0.4"
     for old in ("0.1", "0.2"):
         with pytest.raises(ValidationError):
             make_result(schema_version=old)

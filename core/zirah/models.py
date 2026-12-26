@@ -27,7 +27,7 @@ from pydantic import (
 
 from zirah import __version__
 
-SCHEMA_VERSION: Final = "0.3"
+SCHEMA_VERSION: Final = "0.4"
 """Version of the serialized finding/result schema. Bump on any breaking change."""
 
 SNIPPET_MAX_CHARS: Final = 2000
@@ -141,6 +141,49 @@ class LlmReason(StrEnum):
     INVALID_REPLY = "invalid_reply"
     REDACTION_FAILED = "redaction_failed"
     INTERNAL_ERROR = "internal_error"
+
+
+class CoverageArea(StrEnum):
+    """The parts of a target a coverage statement speaks about."""
+
+    MANIFEST = "manifest"
+    """What the target says about itself: tools, prompts, settings, commands, translations."""
+    RUNTIME_LISTS = "runtime_lists"
+    """Tools and prompts that only exist once the server runs."""
+    FILE_NAMES = "file_names"
+    FILES = "files"
+    """The contents of the files, searched for keys and tokens."""
+    SERVER_CODE = "server_code"
+    """What the code does when it runs."""
+    SIGNATURE = "signature"
+    LLM_REVIEW = "llm_review"
+
+
+class CoverageStatus(StrEnum):
+    INSPECTED = "inspected"
+    PARTIAL = "partial"
+    NOT_INSPECTED = "not_inspected"
+
+
+class CoverageReason(StrEnum):
+    """Why something was not inspected. A fixed code, so a program can act on it."""
+
+    SIZE_LIMIT = "size_limit"
+    ENTRY_LIMIT = "entry_limit"
+    TIME_LIMIT = "time_limit"
+    ENCRYPTED = "encrypted"
+    UNSUPPORTED_COMPRESSION = "unsupported_compression"
+    UNSUPPORTED_FORMAT = "unsupported_format"
+    NESTED_ARCHIVE = "nested_archive"
+    UNREADABLE = "unreadable"
+    NOT_SUPPORTED_YET = "not_supported_yet"
+    """This version of Zirah has no check for it, whatever the target holds."""
+
+    @property
+    def makes_incomplete(self) -> bool:
+        """Whether the scan counts as incomplete. A check Zirah does not have is only stated;
+        every other reason means that this target kept something from a check that exists."""
+        return self is not CoverageReason.NOT_SUPPORTED_YET
 
 
 class TargetKind(StrEnum):
@@ -293,6 +336,9 @@ class Finding(_Model):
     remediation: NonEmptyStr
     engine: Engine
     chain: Chain | None = None
+    more_matches: Annotated[int, Field(ge=0)] = 0
+    """Further matches of the same rule in the same file, which get no finding of their own.
+    Only counted for the files of an extension bundle."""
 
     @model_validator(mode="before")
     @classmethod
@@ -381,6 +427,41 @@ class ScoreBreakdown(_Model):
     cap: ScoreCap | None = None
 
 
+class CoverageGap(_Model):
+    """Things in one area that were not inspected for the same reason."""
+
+    reason: CoverageReason
+    detail: NonEmptyStr
+    """What they are, in plain words, e.g. ``encrypted files``."""
+    count: Annotated[int, Field(ge=1)] = 1
+    examples: tuple[NonEmptyStr, ...] = ()
+    """The first few names. ``count`` has the full number."""
+
+
+class Coverage(_Model):
+    """How much of one area was inspected, and what was left out and why."""
+
+    area: CoverageArea
+    status: CoverageStatus
+    gaps: tuple[CoverageGap, ...] = ()
+
+    @model_validator(mode="after")
+    def _gaps_match_status(self) -> Coverage:
+        if (self.status is CoverageStatus.INSPECTED) != (not self.gaps):
+            raise ValueError("gaps must be given exactly when an area is not fully inspected")
+        return self
+
+
+class BundleInfo(_Model):
+    """The extension bundle (``.mcpb``, ``.dxt``) that was scanned. Both hashes are of the bytes
+    as they are in the file, so they can be compared with other tools."""
+
+    sha256: Sha256Hex
+    manifest_json_sha256: Sha256Hex | None
+    files: Annotated[int, Field(ge=1)] | None
+    """Both are ``None`` when the format of the archive is not supported."""
+
+
 class ScanResult(_Model):
     """The outcome of scanning one target.
 
@@ -392,10 +473,14 @@ class ScanResult(_Model):
     ``engines_used`` lists every engine that finished, including ones that found nothing.
     ``llm`` is set when an LLM review was tried, and ``engines_used`` has the LLM engine only
     when that review is complete.
+    ``coverage`` says what was inspected. It is given for extension bundles; empty means that no
+    statement was made, not that everything was inspected. ``bundle`` is set for bundles only.
+    When nothing in a bundle could be inspected, the score is 0 and there is no breakdown, so an
+    unread bundle never looks like a good one.
     ``signature`` stays ``None`` until attestations land (v0.3).
     """
 
-    schema_version: Literal["0.3"] = SCHEMA_VERSION
+    schema_version: Literal["0.4"] = SCHEMA_VERSION
     target: Target
     manifest_sha256: Sha256Hex
     zirah_version: NonEmptyStr = __version__
@@ -408,7 +493,21 @@ class ScanResult(_Model):
     engines_used: Annotated[tuple[Engine, ...], Field(min_length=1)]
     llm: LlmInfo | None = None
     score_breakdown: ScoreBreakdown | None = None
+    bundle: BundleInfo | None = None
+    coverage: tuple[Coverage, ...] = ()
     signature: str | None = None
+
+    @property
+    def nothing_inspected(self) -> bool:
+        """Whether there is a coverage statement and it names no inspected area."""
+        return bool(self.coverage) and all(
+            area.status is CoverageStatus.NOT_INSPECTED for area in self.coverage
+        )
+
+    @property
+    def incomplete_gaps(self) -> tuple[CoverageGap, ...]:
+        """The coverage gaps that make the scan incomplete."""
+        return tuple(g for c in self.coverage for g in c.gaps if g.reason.makes_incomplete)
 
     @field_validator("engines_used")
     @classmethod
@@ -461,7 +560,7 @@ class ScanSession(_Model):
     see each other. Each target appears at most once: dedupe before building the session.
     """
 
-    schema_version: Literal["0.3"] = SCHEMA_VERSION
+    schema_version: Literal["0.4"] = SCHEMA_VERSION
     results: tuple[ScanResult, ...] = ()
 
     @model_validator(mode="after")
