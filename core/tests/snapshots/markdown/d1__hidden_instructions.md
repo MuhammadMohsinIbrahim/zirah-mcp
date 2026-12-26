@@ -6,7 +6,7 @@ Severe findings. Do not use this server until they are fixed.
 |---|---|
 | Target | `d1/hidden_instructions.json` |
 | Findings | 6 at 3 locations: 3 critical, 2 high, 1 medium |
-| Rule pack | 2026.12.3 |
+| Rule pack | 2026.12.4 |
 | Engines | static |
 | Zirah | 0.1.1 |
 

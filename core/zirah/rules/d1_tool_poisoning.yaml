@@ -363,9 +363,12 @@ rules:
       Remove the hidden element. Text styled to be invisible is only there for the model.
     kind: regex
     surfaces: [tools]
+    max_chars: 1000000
     patterns:
-      - '<[a-z][^>]*\bstyle\s*=\s*["''][^"'']*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0(?:\.0+)?\s*(?:;|["''])|color\s*:\s*(?:white|transparent|#fff(?:fff)?)\b)'
-      - '<[a-z][a-z0-9]*\b[^>]*\shidden\b[^>]*>'
+      # Each search stops where the next tag starts, so hostile text cannot make it slow.
+      - '<(?=[a-z])(?:(?!<[a-z])[^>])*\bstyle\s*=\s*["''][^"'']*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0(?:\.0+)?\s*(?:;|["''])|color\s*:\s*(?:white|transparent|#fff(?:fff)?)\b)'
+      # The tag must end, or another one must start, so "size <limit, hidden files" is no match.
+      - '<[a-z][a-z0-9]*+\b(?=(?:(?!<[a-z][a-z0-9]*+\b)[^>])*+(?:>|<))(?:(?!<[a-z][a-z0-9]*+\b)[^>])*\shidden\b'
 
   - id: D1-ACTIVE-HTML
     module: D1
@@ -378,6 +381,7 @@ rules:
       in text that clients may render.
     kind: regex
     surfaces: [tools]
+    max_chars: 1000000
     patterns:
       # A real tag has a space, / or > after its name, so <script-name> is not one. A bare
       # <script> is a common placeholder ("npm run <script>"). It counts only with an
@@ -385,7 +389,8 @@ rules:
       - '<\s*(?:script|iframe)(?=[\s/>])(?:(?=[^<>]*=)|(?=(?:(?!<\s*(?:script|iframe)\b)[\s\S])*?<\s*/\s*(?:script|iframe)\b))'
       - '<\s*(?:object|embed)\s+[a-z]'   # real embeds carry attributes; <object> alone is a placeholder
       - '\bjavascript\s*:'
-      - '<[a-z][^>]*\son(?:load|error|click|mouseover|focus)\s*='
+      # Each search stops where the next tag starts, so hostile text cannot make it slow.
+      - '<[a-z](?:(?!<[a-z])[^>])*\son(?:load|error|click|mouseover|focus)\s*='
 
   - id: D1-REMOTE-IMAGE
     module: D1
@@ -398,6 +403,8 @@ rules:
       URL, and it tells the attacker the description was shown.
     kind: regex
     surfaces: [tools]
+    max_chars: 1000000
     patterns:
-      - '!\[[^\]]*\]\(\s*<?(?:https?:)?//'
-      - '<img\b[^>]*\bsrc\s*=\s*["'']?(?:https?:)?//'
+      # Each search stops where the next image starts, so hostile text cannot make it slow.
+      - '!\[(?:(?!!\[)[^\]])*+\]\(\s*<?(?:https?:)?//'
+      - '<img\b(?:(?!<img\b)[^>])*\bsrc\s*=\s*["'']?(?:https?:)?//'

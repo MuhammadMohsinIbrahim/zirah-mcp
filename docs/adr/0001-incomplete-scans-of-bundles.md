@@ -39,4 +39,5 @@ the code.
 
 - A bundle with a zip file inside it fails in CI until Zirah can look inside, or someone accepts it.
 - Reason codes are part of the report format. New ones can be added. Old ones keep their meaning.
-- Scans of other targets have no coverage list yet. An empty list means that no statement was made.
+- Scans of other targets have a coverage list only when a text was too long for some rules to read in
+  full (`size_limit`, exit code 2). An empty list means that no statement was made.

@@ -201,7 +201,7 @@ list of those. Supported MCP protocol versions: 2024-11-05, 2025-03-26, 2025-06-
 |---|---|
 | 0 | No findings at or above `--fail-on` (default `high`; `info` fails on any finding, `none` never fails) |
 | 1 | At least one finding at or above `--fail-on` (`discover`: servers missing from the approved list) |
-| 2 | Usage error, target not loadable, report not writable, an analyzer failed, the LLM review did not finish, or part of an extension bundle could not be checked |
+| 2 | Usage error, target not loadable, report not writable, an analyzer failed, the LLM review did not finish, or part of the target could not be checked |
 
 ### Extension bundles (`.mcpb`, `.dxt`)
 
@@ -239,6 +239,13 @@ Zirah refuses a bundle that apps could read in different ways, for example one w
 We tried this on 11 public bundles from the MCP registry, two of them from the same publisher. None
 was refused and none had a finding, so there was no false alarm. This is a small sample. The largest
 one has 19 MB and took about 1 second on a laptop.
+
+### Very long texts
+
+Five rules (`D1-HIDDEN-HTML`, `D1-REMOTE-IMAGE`, `D1-ACTIVE-HTML`, `D2-MARKDOWN-EXFIL` and
+`D4-URL-CREDENTIALS`) read at most 1,000,000 characters of one text: the first and the last 500,000.
+Runs of spaces and invisible characters count as one character. If a text is longer, the report says
+so with the reason `size_limit`, and the exit code is 2. All other static rules read the whole text.
 
 ### Running stdio servers (`--allow-exec`)
 

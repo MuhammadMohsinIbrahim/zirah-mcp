@@ -473,8 +473,9 @@ class ScanResult(_Model):
     ``engines_used`` lists every engine that finished, including ones that found nothing.
     ``llm`` is set when an LLM review was tried, and ``engines_used`` has the LLM engine only
     when that review is complete.
-    ``coverage`` says what was inspected. It is given for extension bundles; empty means that no
-    statement was made, not that everything was inspected. ``bundle`` is set for bundles only.
+    ``coverage`` says what was inspected. It is given for extension bundles, and for other targets
+    when a text was too long for some rules to read in full. Empty means that no statement was
+    made, not that everything was inspected. ``bundle`` is set for bundles only.
     When nothing in a bundle could be inspected, the score is 0 and there is no breakdown, so an
     unread bundle never looks like a good one.
     ``signature`` stays ``None`` until attestations land (v0.3).

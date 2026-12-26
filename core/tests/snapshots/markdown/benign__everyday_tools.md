@@ -7,7 +7,7 @@ No significant findings.
 | Target | `benign/everyday_tools.json` |
 | Server | everyday-tools 0.9.0 |
 | Findings | 1 at 1 location: 1 info |
-| Rule pack | 2026.12.3 |
+| Rule pack | 2026.12.4 |
 | Engines | static |
 | Zirah | 0.1.1 |
 

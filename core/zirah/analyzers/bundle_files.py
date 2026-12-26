@@ -15,7 +15,13 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
-from zirah.analyzers.common import context_snippet, redact_match, redact_secrets, rule_finding
+from zirah.analyzers.common import (
+    context_snippet,
+    redact_match,
+    redact_secrets,
+    rule_finding,
+    secret_places,
+)
 from zirah.analyzers.d4_secrets import random_enough
 from zirah.loaders.bundle import Bundle, BundleFile
 from zirah.models import Engine, Finding, Module
@@ -81,7 +87,7 @@ def _check_text(
         if rule.module is Module.D4:
             snippet = redact_match(first)
         else:
-            spans = [found.span() for r in secrets for found in r.finditer(text)]
+            spans = secret_places(text, secrets)
             snippet = context_snippet(text, first.start(), first.end(), keep_whole=spans)
         line = text.count("\n", 0, first.start()) + 1
         finding = rule_finding(

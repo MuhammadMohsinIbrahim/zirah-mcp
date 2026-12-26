@@ -27,7 +27,13 @@ from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from zirah.analyzers.common import TextField, context_snippet, iter_text, redact_secrets
+from zirah.analyzers.common import (
+    TextField,
+    context_snippet,
+    iter_text,
+    redact_secrets,
+    secret_places,
+)
 from zirah.llm.base import LlmClient, LlmError
 from zirah.llm.redact import redact_for_llm
 from zirah.models import (
@@ -299,7 +305,7 @@ class Judge:
         ]
 
     def _snippet(self, text: str, quote: str) -> str:
-        secrets = [m.span() for r in self._secret_rules for m in r.finditer(text)]
+        secrets = secret_places(text, self._secret_rules)
         quote = quote.strip()[:EVIDENCE_CHARS]
         start = text.find(quote) if quote else -1
         if start >= 0:

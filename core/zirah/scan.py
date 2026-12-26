@@ -19,8 +19,8 @@ from typing import Any, Literal
 from zirah.analyzers import bundle_files
 from zirah.analyzers.base import Analyzer, ScanContext, discover_analyzers
 from zirah.analyzers.bundle_files import FileCheck, check_files
-from zirah.analyzers.common import redact_target
-from zirah.coverage import bundle_coverage
+from zirah.analyzers.common import fields_over_limit, redact_target
+from zirah.coverage import bundle_coverage, long_texts, manifest_coverage
 from zirah.discover import DiscoveredServer
 from zirah.egress import remote_label
 from zirah.judge import Judge
@@ -208,6 +208,7 @@ def _scan_loaded(
     for finding in checked.findings if checked is not None else ():
         findings.setdefault(finding.id, finding)
 
+    long = long_texts(fields_over_limit(loaded.manifest, ctx), pack.for_module(Module.D4))
     deduped = tuple(findings.values())
     scored = score(deduped)
     unread = bundle is not None and bundle.manifest_sha256 is None
@@ -227,9 +228,9 @@ def _scan_loaded(
         score_breakdown=None if unread else scored.breakdown,
         bundle=_bundle_info(bundle) if bundle is not None else None,
         coverage=(
-            bundle_coverage(bundle, checked.skipped if checked else None, llm=llm_tried)
+            bundle_coverage(bundle, checked.skipped if checked else None, long, llm=llm_tried)
             if bundle is not None
-            else ()
+            else manifest_coverage(long)
         ),
     )
     fired = {finding.rule_id for finding in deduped}

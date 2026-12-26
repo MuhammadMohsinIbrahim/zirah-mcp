@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from functools import lru_cache
 from typing import Any, Final
 
+from zirah.invisible import ANY_INVISIBLE, visible_text
 from zirah.models import Module
 from zirah.rulepack import Rule, load_rulepack, secret_spans
 
@@ -48,13 +49,18 @@ def redact_for_llm(text: str, rules: Sequence[Rule] | None = None) -> str:
         )
 
     spans: list[tuple[int, int, str]] = []
-    for rule in bundled_secret_rules() if rules is None else rules:
-        for match in rule.finditer(text):
-            spans += [
-                (s, e, placeholder(rule))
-                for s, e in secret_spans(match)
-                if e > s and not only_placeholders(s, e)
-            ]
+    rules = bundled_secret_rules() if rules is None else rules
+
+    def add_spans(form: str, origin: Sequence[int]) -> None:
+        for rule in rules:
+            for match in rule.finditer(form):
+                for s, e in secret_spans(match):
+                    if e > s and not only_placeholders(origin[s], origin[e - 1] + 1):
+                        spans.append((origin[s], origin[e - 1] + 1, placeholder(rule)))
+
+    add_spans(text, range(len(text)))
+    if ANY_INVISIBLE.search(text):  # a secret can also be split by characters nobody sees
+        add_spans(*visible_text(text))
     if not spans:
         return text
     merged: list[tuple[int, int, str]] = []

@@ -28,6 +28,7 @@ from zirah.analyzers.common import (
     iter_text,
     normalize,
     redact_secrets,
+    secret_places,
 )
 from zirah.models import (
     Chain,
@@ -187,7 +188,7 @@ def _chain_finding(
     signals = 1 + bool(directive) + bool(sink)
     severity = LEVELS[signals] or asset.level
     start, end = norm.original_span(match.start(), match.end())
-    secrets = [m.span() for r in secret_rules for m in r.finditer(field.text)]
+    secrets = secret_places(field.text, secret_rules)
     snippet = redact_secrets(
         context_snippet(field.text, start, end, keep_whole=secrets), secret_rules
     )

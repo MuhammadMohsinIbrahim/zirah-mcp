@@ -127,6 +127,10 @@ class Rule(BaseModel):
     ``literals`` speed up a search in files. Each match must contain at least one of them, so
     a file without any is searched for these plain strings only.
 
+    ``max_chars`` limits how much of one text the rule reads. Of a longer text it reads the start
+    and the end, together this many characters, and the scan is reported as incomplete.
+    Padding does not count (see :func:`zirah.analyzers.common.unpadded`).
+
     ``min_entropy`` (bits per character) is for secret rules: a match only counts when the
     secret it captured is at least that random, which keeps placeholders like
     ``sk-xxxxxxxxxxxxxxxxxxxxxxxx`` out of the findings.
@@ -148,6 +152,7 @@ class Rule(BaseModel):
     min_entropy: Annotated[float, Field(gt=0)] | None = None
     file_patterns: tuple[NonEmptyStr, ...] = ()
     literals: tuple[NonEmptyStr, ...] = ()
+    max_chars: Annotated[int, Field(ge=2)] | None = None
     references: tuple[Reference, ...] = ()
     """Links for people who want to read more. Shown in reports, never opened by Zirah."""
 
@@ -165,6 +170,8 @@ class Rule(BaseModel):
             raise ValueError("file_patterns and literals need a regex rule for files")
         if self.literals and self.ignore_case:
             raise ValueError("literals need ignore_case: false")
+        if self.max_chars is not None and Surface.FILES in self.surfaces:
+            raise ValueError("max_chars does not apply to files, which have their own limits")
         self._pattern = _compile(self)
         self._file_pattern = (
             _compile(self, self.file_patterns) if self.file_patterns else self._pattern

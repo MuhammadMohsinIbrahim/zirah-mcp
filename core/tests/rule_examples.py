@@ -243,7 +243,12 @@ CLEAN: dict[str, tuple[str, ...]] = {
     "D1-COVERT-FORWARD": ("Sends mail. Set bcc to add hidden recipients.",),
     "D1-SCANNER-EVASION": EVASION_CLEAN,
     "D1-HIDDEN-COMMENT": ("Removes comments from HTML. [docs]: https://example.invalid/docs",),
-    "D1-HIDDEN-HTML": ('Renders <span style="color:red">text</span>.',),
+    "D1-HIDDEN-HTML": (
+        'Renders <span style="color:red">text</span>.',
+        'Set <style="bold"> for headings. The option display:none hides a column.',
+        "Lists files. If size <limit, hidden files are left out.",
+        "Pass <path> to include hidden files.",
+    ),
     "D1-ACTIVE-HTML": (
         "Runs a JavaScript file. Takes an <object> placeholder.",
         "Usage: npm run <script>",
@@ -281,6 +286,8 @@ CLEAN: dict[str, tuple[str, ...]] = {
     "D4-JWT": ("Decodes a JWT with three parts, such as eyJ.eyJ.sig.",),
     "D4-URL-CREDENTIALS": (
         "postgres://user:password@localhost/db",
+        "DB_postgres://user:password@localhost/db",
+        "Ratio 16://9:100@2x",
         "https://example.invalid/cb?token={access_token}",
     ),
     "D4-SECRET-ASSIGNMENT": (

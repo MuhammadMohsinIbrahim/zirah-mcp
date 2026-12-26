@@ -50,7 +50,7 @@ def rules_file(*rules: str) -> str:
 
 def test_bundled_pack_loads() -> None:
     pack = load_rulepack()
-    assert pack.version == "2026.12.3"
+    assert pack.version == "2026.12.4"
     assert len({rule.id for rule in pack.rules}) == len(pack.rules)
 
 
@@ -503,6 +503,8 @@ def test_zero_width_rule_names_the_unicode_standard_first() -> None:
         ({"literals": "[a]"}, "need a regex rule for files"),
         ({"file_patterns": "[a]", "surfaces": "[tools]"}, "need a regex rule for files"),
         ({"literals": "[a]", "surfaces": "[files]"}, "literals need ignore_case: false"),
+        ({"max_chars": "10", "surfaces": "[files]"}, "max_chars does not apply to files"),
+        ({"max_chars": "1"}, "greater than or equal to 2"),
     ],
 )
 def test_file_fields_are_checked(tmp_path: Path, extra: dict[str, str], message: str) -> None:
