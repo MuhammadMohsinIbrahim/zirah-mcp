@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
 from typing import Any
 
 import pytest
+from fake_mcp import MODERN, FakeMcp, Script, Scripted
 
 from zirah.loaders import LoaderError
 from zirah.loaders.mcp_client import (
@@ -13,34 +13,8 @@ from zirah.loaders.mcp_client import (
     METHOD_HEADER,
     PROTOCOL_VERSION_HEADER,
     PROTOCOL_VERSION_META,
-    SERVER_INFO_META,
-    Transport,
     fetch_manifest,
 )
-
-Handler = Callable[[str, dict[str, Any]], dict[str, Any]]
-MODERN = "2026-07-28"
-
-
-class Scripted(Transport):
-    def __init__(self, handler: Handler) -> None:
-        self.source = "scripted"
-        self.handler = handler
-        self.sent: list[tuple[str, dict[str, Any], dict[str, str]]] = []
-        self.closed = False
-
-    def request(
-        self, message: dict[str, Any], *, timeout: float, headers: Mapping[str, str]
-    ) -> dict[str, Any]:
-        self.sent.append((message["method"], message.get("params", {}), dict(headers)))
-        reply = self.handler(message["method"], message.get("params", {}))
-        return {"jsonrpc": "2.0", "id": message["id"], **reply}
-
-    def notify(self, message: dict[str, Any], *, headers: Mapping[str, str]) -> None:
-        self.sent.append((message["method"], {}, dict(headers)))
-
-    def close(self) -> None:
-        self.closed = True
 
 
 def ok(result: dict[str, Any]) -> dict[str, Any]:
@@ -51,33 +25,11 @@ def error(code: int, data: Any = None) -> dict[str, Any]:
     return {"error": {"code": code, "message": "no", "data": data}}
 
 
-def legacy(version: str = "2025-06-18") -> Handler:
-    def handle(method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if method == "server/discover":
-            return error(-32601)
-        if method == "initialize":
-            return ok(
-                {
-                    "protocolVersion": version,
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "legacy", "version": "1"},
-                }
-            )
-        return ok({"tools": [{"name": "t", "inputSchema": {}}]})
-
-    return handle
+def legacy(protocol: str = "2025-06-18") -> Script:
+    return FakeMcp({"tools": [{"name": "t", "inputSchema": {}}]}, "legacy", protocol=protocol).reply
 
 
-def modern(method: str, params: dict[str, Any]) -> dict[str, Any]:
-    if method == "server/discover":
-        return ok(
-            {
-                "supportedVersions": [MODERN],
-                "capabilities": {"prompts": {}},
-                "_meta": {SERVER_INFO_META: {"name": "modern", "version": "2"}},
-            }
-        )
-    return ok({"prompts": [{"name": "p"}]})
+modern: Script = FakeMcp({"prompts": [{"name": "p"}]}, "modern", "2", MODERN).reply
 
 
 def test_modern_server_gets_meta_and_method_headers() -> None:
