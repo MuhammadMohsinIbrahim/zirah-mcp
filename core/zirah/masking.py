@@ -437,6 +437,8 @@ def merged(spans: Sequence[Span]) -> list[Span]:
 
 _MOST_REMEMBERED = 200_000
 """How many texts without a secret one scan remembers."""
+_ROUNDS = 5
+"""How often one text is masked at most. The words next to a masked secret can look like one."""
 
 
 class Masker:
@@ -479,13 +481,23 @@ class Masker:
 
     def mask(self, text: str, where: str) -> str:
         """``text`` with every secret masked. Masking twice changes nothing."""
-        return self._replace(text, self.find(text), where)
+        found = self.find(text)
+        for _ in range(_ROUNDS):
+            if not found:
+                break
+            text = self._replace(text, found, where)
+            found = find_secrets(text, self.rules)
+        return text
 
     def mask_rendered(self, text: str, where: str, *, lines: bool) -> tuple[str, int]:
         """A finished report or request with every secret masked, and how many there were (see
         :func:`find_secrets`)."""
-        found = find_secrets(text, self.rules, rendered=True, lines=lines)
-        return self._replace(text, found, where), len(found)
+        count = 0
+        for _ in range(_ROUNDS):
+            if not (found := find_secrets(text, self.rules, rendered=True, lines=lines)):
+                break
+            text, count = self._replace(text, found, where), count + len(found)
+        return text, count
 
     def mask_match(self, match: re.Match[str], where: str) -> str:
         """The matched text of a secret rule with its secrets masked."""
@@ -497,8 +509,6 @@ class Masker:
         return "".join([*parts, text[pos : match.end()]])
 
     def _replace(self, text: str, found: Sequence[Secret], where: str) -> str:
-        if not found:
-            return text
         label = self.placeholder(where)
         parts, pos = [], 0
         for start, end in merged([s.span for s in found]):

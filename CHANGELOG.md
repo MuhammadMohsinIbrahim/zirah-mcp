@@ -20,12 +20,11 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ### Fixed
 
-- Five rules were very slow on some long texts: `D1-HIDDEN-HTML`, `D1-REMOTE-IMAGE`,
-  `D1-ACTIVE-HTML`, `D2-MARKDOWN-EXFIL` and `D4-URL-CREDENTIALS`. They are now fast.
-- These five rules read at most 1,000,000 characters of one text, half from the start and half from
-  the end. Spaces and invisible characters used as padding do not count. If a text is longer, the
+- Some rules were slow on long text. They are now fast.
+- `D1-HIDDEN-HTML`, `D1-REMOTE-IMAGE`, `D1-ACTIVE-HTML`, `D2-MARKDOWN-EXFIL` and
+  `D4-URL-CREDENTIALS` read at most 1,000,000 characters of one text, half from the start and half
+  from the end. Spaces and invisible characters used as padding do not count. If a text is longer, the
   report says that a part was not checked, and the exit code is 2.
-- `D4-SECRET-ASSIGNMENT` was very slow on some long values. It is now fast.
 - `D1-HIDDEN-HTML` finds a hidden tag that is cut off by the next tag. `D4-URL-CREDENTIALS` finds a
   URL that is joined to the word before it, such as `DB_postgres://...`. Rule pack 2026.12.4.
 - `discover` and `scan --all` now find Claude Desktop servers when the app does not use the

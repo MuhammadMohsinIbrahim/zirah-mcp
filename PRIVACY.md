@@ -56,6 +56,16 @@ secret written that way is not masked either. The same limits apply to reports. 
 `--llm none` (the default) or a local Ollama model for manifests you would not share with a cloud
 provider.
 
+Passwords and other values without a format of their own are masked like this, whether or not they
+are reported:
+
+- In a URL that is written correctly, the whole password is masked. So is the whole value of a query
+  parameter with a name such as `token`, `key` or `password`.
+- After a name such as `password`, `token`, `secret` or `api_key` and a `:` or `=`, a value is
+  masked if it has 8 or more characters, with at least one letter and one digit. A value ends at a
+  space or a quote. Signs such as a comma or a full stop at its end do not count.
+  Shorter values, and values with only letters or only digits, are not masked.
+
 API keys for the providers are read only from the environment, sent only to the matching
 provider, and never logged or written to reports.
 

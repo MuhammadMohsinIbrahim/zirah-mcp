@@ -376,9 +376,10 @@ flowchart LR
   findings are notes: they are listed but cost no points, so 100 means no findings above
   INFO, and the score line counts them, for example `100/100 (1 info note)`.
 - **Reports** escape invisible characters and terminal sequences, and mask secrets as
-  `<redacted:ab12>`. No character of a secret is shown. The rule name says what kind it is.
-  Reports, notices, errors and LLM requests are all written by one module. It masks the finished
-  text again, checks it, and writes nothing if a secret is still there.
+  `<redacted:ab12>`. No character of a secret that the D4 rules recognize is shown
+  ([limits](PRIVACY.md#what-the-llm-judge-sends)). The rule name says what kind it is. Reports,
+  notices, errors and LLM requests are all written by one module. It masks the finished text again,
+  checks it, and writes nothing if a secret is still there.
 
 The full design is in [SPEC.md](SPEC.md).
 
