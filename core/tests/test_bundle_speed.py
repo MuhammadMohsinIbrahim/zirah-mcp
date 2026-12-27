@@ -42,14 +42,15 @@ def checked(path: Path, *, use_literals: bool = True) -> FileCheck:
 # --- The literal search never hides a finding ----------------------------------------------------
 
 
-def always_contains(items: Any, literals: Sequence[str]) -> bool:
+def always_contains(items: Any, literals: Sequence[str], any_case: bool = False) -> bool:
     """Whether every text that matches the parsed pattern ``items`` contains one of ``literals``.
 
     Follows the pattern as long as it can only be one of a few fixed strings (``runs``)."""
     runs = {""}
 
     def proven() -> bool:
-        return all(any(part in run for part in literals) for run in runs)
+        folded = [run.casefold() if any_case else run for run in runs]
+        return all(any(part in run for part in literals) for run in folded)
 
     for kind, value in items:
         found: set[str] | None = None
@@ -59,13 +60,13 @@ def always_contains(items: Any, literals: Sequence[str]) -> bool:
             found = {chr(v) for _, v in value}
         elif kind is op.SUBPATTERN:
             found = fixed_strings(value[-1])
-            if found is None and always_contains(value[-1], literals):
+            if found is None and always_contains(value[-1], literals, any_case):
                 return True
         elif kind is op.BRANCH:
             options = [fixed_strings(branch) for branch in value[1]]
             if all(option is not None for option in options):
                 found = {text for option in options for text in option or ()}
-            elif all(always_contains(branch, literals) for branch in value[1]):
+            elif all(always_contains(branch, literals, any_case) for branch in value[1]):
                 return True
         elif kind in (op.AT, op.ASSERT, op.ASSERT_NOT):
             continue  # takes up no text
@@ -98,6 +99,17 @@ def fixed_strings(items: Any) -> set[str] | None:
 def test_every_match_contains_a_literal_of_the_rule(rule: Rule) -> None:
     for pattern in rule.file_patterns or rule.patterns:
         assert always_contains(parser.parse(pattern), rule.literals), pattern
+
+
+@pytest.mark.parametrize("rule", [r for r in PACK.rules if r.mask_patterns], ids=lambda r: r.id)
+def test_every_masked_match_contains_a_literal_of_the_rule(rule: Rule) -> None:
+    for pattern in rule.mask_patterns:
+        if rule.mask_literals:
+            assert always_contains(parser.parse(pattern), rule.mask_literals, any_case=True), (
+                pattern
+            )
+        if rule.literals:  # then both searches are skipped without one
+            assert always_contains(parser.parse(pattern), rule.literals), pattern
 
 
 @pytest.mark.parametrize(
@@ -201,6 +213,8 @@ def patterns() -> list[Any]:
             continue
         texts = (*FIRES.get(rule.id, ()), *FILE_FIRES.get(rule.id, ()))
         cases.append(pytest.param(rule.pattern, texts, id=rule.id))
+        if rule.mask_pattern:
+            cases.append(pytest.param(rule.mask_pattern, texts, id=f"{rule.id}-masked"))
         if rule.file_patterns:
             cases.append(pytest.param(rule.file_pattern, texts, id=f"{rule.id}-files"))
     for asset in CATALOG.assets:

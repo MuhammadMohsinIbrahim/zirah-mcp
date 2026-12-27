@@ -33,7 +33,7 @@ from zirah.analyzers.common import (
     iter_text,
 )
 from zirah.llm.base import LlmClient, LlmError
-from zirah.masking import PLACEHOLDER, Masker
+from zirah.masking import PLACEHOLDER, Masker, may_cut
 from zirah.models import (
     Confidence,
     Engine,
@@ -261,7 +261,7 @@ class Judge:
                     "field": index,
                     "location": field.places[0].location,
                     "allowed_categories": list(field.allowed),
-                    "text": field.text[:MAX_FIELD_CHARS],
+                    "text": _start(field.text),
                 }
                 for index, field in enumerate(batch)
             ],
@@ -314,11 +314,17 @@ class Judge:
 
     def _snippet(self, text: str, quote: str) -> str:
         masked = [m.span() for m in PLACEHOLDER.finditer(text)]  # never shown in half
+        masked += [secret.span for secret in self._masker.find(text)]
         quote = quote.strip()[:EVIDENCE_CHARS]
         start = text.find(quote) if quote else -1
         if start >= 0:
             return context_snippet(text, start, start + len(quote), keep_whole=masked)
         return context_snippet(text, 0, min(len(text), FALLBACK_SNIPPET_CHARS), masked)
+
+
+def _start(text: str) -> str:
+    """The part of ``text`` that the judge reads."""
+    return text if len(text) <= MAX_FIELD_CHARS or not may_cut(text) else text[:MAX_FIELD_CHARS]
 
 
 def _finding(rule: Rule, confidence: Confidence, location: str, snippet: str) -> Finding:

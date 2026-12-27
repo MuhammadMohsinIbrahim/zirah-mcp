@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from zirah.analyzers.bundle_files import ARCHIVE_PREFIX
 from zirah.analyzers.common import OUTPUT_PREFIX, TARGET_PREFIX
-from zirah.masking import PLACEHOLDER
+from zirah.masking import PLACEHOLDER, may_cut
 from zirah.models import (
     CoverageGap,
     Finding,
@@ -103,10 +103,10 @@ def escape_text(text: str, limit: int | None = None) -> str:
     escape (``\\n``, ``\\u200b``, ``\\U000e0041``), so what is shown is what is there.
 
     With ``limit``, the result is at most that long and ends in ``…`` when cut; an escape is
-    never cut in half.
+    never cut in half. See :func:`zirah.masking.may_cut` for the one exception.
     """
     pieces = [_escape_char(char) for char in text]
-    if limit is None or sum(map(len, pieces)) <= limit:
+    if limit is None or sum(map(len, pieces)) <= limit or not may_cut(text):
         return "".join(pieces)
     kept: list[str] = []
     room = limit - 1
@@ -120,7 +120,9 @@ def escape_text(text: str, limit: int | None = None) -> str:
 
 def shorten(text: str, limit: int) -> str:
     """``text`` cut to at most ``limit`` characters, ending in ``…`` when cut."""
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+    if len(text) <= limit or not may_cut(text):
+        return text
+    return text[: limit - 1].rstrip() + "…"
 
 
 def display_snippet(finding: Finding, limit: int = SNIPPET_CHARS) -> str:

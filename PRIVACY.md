@@ -49,10 +49,12 @@ masking fails for any reason, nothing is sent.
 
 **Only secrets that match the D4 rules are masked.** They cover known key and token formats
 (AWS, GitHub, OpenAI, Anthropic, Slack), private keys, JWTs, credentials in URLs and
-high-entropy values assigned to secret-named keys. A secret in any other format is not
-recognized and is sent as part of the manifest text, like everything else that is not
-masked. Use `--llm none` (the default) or a local Ollama model for manifests you would not
-share with a cloud provider.
+values that follow a name such as `token` or `password`. A secret in any other format, or a
+random value without such a name, is not recognized. It is sent as part of the manifest text,
+like everything else that is not masked. Base64 and similar encodings are not decoded yet, so a
+secret written that way is not masked either. The same limits apply to reports. Use
+`--llm none` (the default) or a local Ollama model for manifests you would not share with a cloud
+provider.
 
 API keys for the providers are read only from the environment, sent only to the matching
 provider, and never logged or written to reports.

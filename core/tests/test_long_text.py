@@ -36,7 +36,7 @@ SMALL = PACK.model_copy(
 ZWSP, WJ, SHY, TAG = chr(0x200B), chr(0x2060), chr(0xAD), chr(0xE0041)
 HOSTILE = (
     *("<b ", "<p hidden ", "<img/src=http://", "[](http://", "a-", "?token=x", ZWSP + " a"),
-    *("token=-", "token=%41", "%25", "%26%2523103;", "&amp;", "&#0", "\\u0067&#10;%67 "),
+    *("%25", "%26%2523103;", "&amp;", "&#0", "\\u0067&#10;%67 "),
 )
 """Texts that are the beginning of a match, over and over."""
 IMAGE = "<img src=//example.invalid/a.png>"

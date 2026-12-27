@@ -22,7 +22,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass, replace
 from enum import Enum
 from functools import lru_cache
@@ -289,69 +289,137 @@ class Secret:
     hidden: bool = False
     """Whether the text as written does not show it."""
 
+    @property
+    def span(self) -> Span:
+        return self.start, self.end
+
+    def moved(self, by: int) -> Secret:
+        return replace(
+            self,
+            start=self.start + by,
+            end=self.end + by,
+            match_start=self.match_start + by,
+            match_end=self.match_end + by,
+        )
+
 
 def find_secrets(
     text: str, rules: Sequence[Rule], *, rendered: bool = False, lines: bool = False
 ) -> list[Secret]:
-    """Every secret in ``text``.
+    """Every secret in ``text``: what the rules report, and more that they only mask. A
+    placeholder such as ``token=YOUR_TOKEN_1234`` is masked, but it is no finding.
 
     ``rendered`` is for a finished report or request: a secret ends where the scanned text
     around it ends, so quotes and what follows them are never taken for one. ``lines`` is for
-    reports made of lines. A line break there is part of the layout, so words on two lines are
-    not read as one phrase. A secret with a format of its own is still found across them.
+    reports made of lines. A line break there is part of the layout, so each line is read alone.
+    A secret with a format of its own is still found across them.
     """
     if _PLAIN.fullmatch(text):
         return []
+    readings = _readings(text)
+    alone = _line_by_line(text, readings, rules) if lines else _as_read(readings, rules, rendered)
+    return alone + _across_lines(readings, rules, rendered, merged([s.span for s in alone]))
 
-    def search(form: str) -> Iterator[tuple[int, int, re.Match[str], Rule]]:
-        for rule in rules:
-            for match in rule.finditer(form):
-                for start, end in secret_spans(match):
-                    value = form[start:end]
-                    if rendered and (stop := _ENDS_SECRET.search(value)):
-                        value = value[: stop.start()]
-                    if _NOTHING_LEFT.fullmatch(value):
-                        continue
-                    if rendered and not any(map(str.isalnum, _BACKSLASHES.sub("", value))):
-                        continue  # only layout, e.g. the line break after a masked key
-                    start += len(value) - len(value.lstrip())
-                    yield start, start + len(value.strip()), match, rule
 
-    def two_lines(start: int, end: int) -> bool:
-        return lines and _HAS_BREAK.search(text, start, end) is not None
+def may_cut(text: str) -> bool:
+    """Whether a report may show only the start of ``text``. Half a secret matches no rule, so the
+    last check could not find it. Texts in a report are masked and can be cut. If one still holds a
+    secret, it stays whole, and the last check masks and reports it."""
+    return not find_secrets(text, bundled_secret_rules(), rendered=True)
 
+
+def _matches(
+    text: str, rules: Sequence[Rule]
+) -> Iterator[tuple[Rule, Iterator[re.Match[str]], Iterator[tuple[re.Match[str], bool]]]]:
+    """For each rule that can match ``text``, what it reports and what it only masks. The plain
+    search for literals is fast and rules out most texts."""
+    folded = text.casefold()
+    for rule in rules:
+        if rule.literals and not any(part in text for part in rule.literals):
+            continue
+        no_masks = rule.mask_literals and not any(part in folded for part in rule.mask_literals)
+        yield rule, rule.finditer(text), iter(()) if no_masks else rule.to_mask(text)
+
+
+def _search(
+    text: str, rules: Sequence[Rule], rendered: bool
+) -> Iterator[tuple[int, int, re.Match[str], bool]]:
+    """Each secret in ``text``, its match, and whether a rule would report it."""
+    for rule, reports, masks in _matches(text, rules):
+        matches = [(match, random_enough(rule, match)) for match in reports]
+        matches += [(match, False) for match, hide in masks if hide]
+        for match, reported in matches:
+            for start, end in secret_spans(match):
+                value = text[start:end]
+                if rendered and (stop := _ENDS_SECRET.search(value)):
+                    value = value[: stop.start()]
+                if _NOTHING_LEFT.fullmatch(value):
+                    continue
+                if rendered and not any(map(str.isalnum, _BACKSLASHES.sub("", value))):
+                    continue  # only layout, e.g. the line break after a masked key
+                start += len(value) - len(value.lstrip())
+                yield start, start + len(value.strip()), match, reported
+
+
+def _as_read(readings: Sequence[_Reading], rules: Sequence[Rule], rendered: bool) -> list[Secret]:
+    """The secrets someone sees who reads the text in one of these ways."""
     found: list[Secret] = []
-    written: list[Span] = []  # in order and apart, so looking one up stays fast
-
-    def shown(start: int, end: int) -> bool:
-        after = bisect_left(written, end, key=lambda span: span[0])
-        return after > 0 and written[after - 1][1] > start
-
-    for number, reading in enumerate(_readings(text)):
-        for start, end, match, rule in search(reading.text):
+    written: list[Span] = []
+    for number, reading in enumerate(readings):
+        for start, end, match, reported in _search(reading.text, rules, rendered):
             span, around = reading.source(start, end), reading.source(*match.span())
-            if two_lines(*around):
-                continue
-            hidden = number > 0 and not shown(*span)
-            found.append(Secret(*span, *around, random_enough(rule, match), hidden))
+            hidden = number > 0 and not _touches(written, *span)
+            found.append(Secret(*span, *around, reported, hidden))
         if number == 0:
-            written = merged([(s.start, s.end) for s in found])
+            written = merged([s.span for s in found])
+    return found
+
+
+def _line_by_line(text: str, readings: Sequence[_Reading], rules: Sequence[Rule]) -> list[Secret]:
+    """The secrets in each line of a finished report. Only lines where something in the whole text
+    looks like a secret are read, which are all that can have one."""
+    starts = [0, *(match.end() for match in re.finditer("\n", text)), len(text) + 1]
+    numbers: set[int] = set()
+    for reading in readings:
+        for _, reports, masks in _matches(reading.text, rules):
+            for match in (*reports, *(match for match, _ in masks)):
+                first, last = reading.source(*match.span())
+                numbers.update(range(bisect_right(starts, first) - 1, bisect_left(starts, last)))
+    return [
+        secret.moved(starts[number])
+        for number in sorted(numbers)
+        for secret in _as_read(
+            _readings(text[starts[number] : starts[number + 1] - 1]), rules, rendered=True
+        )
+    ]
+
+
+def _across_lines(
+    readings: Sequence[_Reading], rules: Sequence[Rule], rendered: bool, seen: list[Span]
+) -> list[Secret]:
+    """The secrets that are split by line breaks. ``seen`` are the others."""
+    found = []
+    for reading in readings:
         joined = reading.then(_joined_changes(reading.text))
         if joined is None:
             continue
-        for start, end, match, rule in search(joined.text):
-            lo, hi = joined.steps[-1].source(start, end)
-            if not _HAS_BREAK.search(reading.text, lo, hi):
-                continue  # the other readings saw it already
+        for start, end, match, reported in _search(joined.text, rules, rendered):
+            if not _HAS_BREAK.search(reading.text, *joined.steps[-1].source(start, end)):
+                continue  # not split
             # Joined lines of ordinary text can put a word like "token" before any long word.
             # Only a secret with a format of its own is proof that a line break split it.
-            own_format = (start, end) == match.span()
+            own_format = reported and (start, end) == match.span()
             if rendered and not own_format:
                 continue
             span, around = joined.source(start, end), joined.source(*match.span())
-            likely = own_format and random_enough(rule, match)
-            found.append(Secret(*span, *around, likely, not shown(*span)))
+            found.append(Secret(*span, *around, own_format, not _touches(seen, *span)))
     return found
+
+
+def _touches(spans: Sequence[Span], start: int, end: int) -> bool:
+    """Whether one of ``spans`` (in order and apart) shares a character with this one."""
+    after = bisect_left(spans, end, key=lambda span: span[0])
+    return after > 0 and spans[after - 1][1] > start
 
 
 def merged(spans: Sequence[Span]) -> list[Span]:
@@ -372,12 +440,23 @@ _MOST_REMEMBERED = 200_000
 
 
 class Masker:
-    """Masks the secrets that ``rules`` find. ``salt`` is the hash of the scanned manifest."""
+    """Masks the secrets that ``rules`` find. ``salt`` is the hash of the scanned manifest.
+
+    It remembers texts without a secret, so each thread uses its own (:meth:`copy`)."""
 
     def __init__(self, rules: Sequence[Rule] | None = None, salt: str = "") -> None:
         self.rules = tuple(bundled_secret_rules() if rules is None else rules)
         self.salt = salt
         self._clean: set[str] = set()
+
+    def copy(self) -> Masker:
+        """One that masks the same way and shares nothing that changes."""
+        return Masker(self.rules, self.salt)
+
+    def learn(self, copies: Iterable[Masker]) -> None:
+        """Remember what ``copies`` found out, once the threads that used them have ended."""
+        for copy in copies:
+            self._clean |= copy._clean
 
     def placeholder(self, where: str) -> str:
         """The text shown for a secret at ``where``, which must not hold the secret."""
@@ -422,7 +501,7 @@ class Masker:
             return text
         label = self.placeholder(where)
         parts, pos = [], 0
-        for start, end in merged([(s.start, s.end) for s in found]):
+        for start, end in merged([s.span for s in found]):
             parts += [text[pos:start], label]
             pos = end
         return "".join([*parts, text[pos:]])

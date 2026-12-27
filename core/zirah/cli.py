@@ -41,6 +41,7 @@ from zirah.report.common import (
     llm_incomplete_text,
     score_text,
 )
+from zirah.report.terminal import REPORT_WIDTH
 from zirah.scan import (
     Scan,
     ScanError,
@@ -344,10 +345,9 @@ def _scan_every(
     )
     if output_format is OutputFormat.JSON:
         safe, _ = boundary.report(session_report.render_json(run))
-    elif output is None:
-        safe, _ = boundary.screen(session_report.render(run))
     else:
-        safe, _ = boundary.report(session_report.plain_text(run))
+        width = None if output is None else REPORT_WIDTH
+        safe, _ = boundary.screen(session_report.render(run), width)
     if output is None:
         boundary.write(safe)
     else:
@@ -375,12 +375,11 @@ def exit_code(outcome: Scan, fail_on: FailOn) -> int:
 
 
 RENDERERS: dict[OutputFormat, Callable[[Scan], str]] = {
-    OutputFormat.TERMINAL: terminal.plain_text,
     OutputFormat.JSON: json_report.render,
     OutputFormat.SARIF: sarif.render,
     OutputFormat.MARKDOWN: markdown.render,
 }
-"""Each format as text; the terminal format is only used this way for ``--output``."""
+"""Each format that is plain text. The terminal report is not: see :func:`_finish`."""
 
 
 def _finish(
@@ -390,8 +389,8 @@ def _finish(
     report, the scan gets a finding for it and the report is made again."""
 
     def make(shown: Scan) -> tuple[boundary.SafeText, bool]:
-        if screen and output_format is OutputFormat.TERMINAL:
-            return boundary.screen(terminal.render(shown))
+        if output_format is OutputFormat.TERMINAL:  # masked before its lines are wrapped
+            return boundary.screen(terminal.render(shown), None if screen else REPORT_WIDTH)
         return boundary.report(RENDERERS[output_format](shown))
 
     safe, hidden = make(outcome)

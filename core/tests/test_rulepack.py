@@ -516,3 +516,26 @@ def test_file_fields_are_checked(tmp_path: Path, extra: dict[str, str], message:
     pack = write_pack(tmp_path, {"d1.yaml": rules_file(rule_yaml("D1-A", "regex", ["a"], **extra))})
     with pytest.raises(RulePackError, match=message):
         load_rulepack(pack)
+
+
+# --- What is masked and not reported -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "kind", "extra", "message"),
+    [
+        ("D1-A", "regex", {"mask_patterns": "[a]"}, "need a regex rule of module D4"),
+        ("D4-A", "keywords", {"mask_patterns": "[a]"}, "need a regex rule of module D4"),
+        ("D4-A", "regex", {"mask_value": "a"}, "need mask_patterns"),
+        ("D4-A", "regex", {"mask_literals": "[a]"}, "need mask_patterns"),
+        ("D4-A", "regex", {"mask_patterns": "[A]", "mask_literals": "[A]"}, "small letters"),
+        ("D4-A", "regex", {"mask_patterns": "['(']"}, "invalid regex"),
+    ],
+)
+def test_mask_fields_are_checked(
+    tmp_path: Path, rule_id: str, kind: str, extra: dict[str, str], message: str
+) -> None:
+    text = rule_yaml(rule_id, kind, ["a"], module=rule_id[:2], **extra)
+    pack = write_pack(tmp_path, {"d.yaml": rules_file(text)})
+    with pytest.raises(RulePackError, match=message):
+        load_rulepack(pack)

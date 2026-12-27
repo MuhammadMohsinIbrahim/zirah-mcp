@@ -193,10 +193,15 @@ def _scan_loaded(
         masker=masker,
     )
     masked_late = llm.masked_late if llm is not None else 0
+    contexts = [replace(ctx, masker=masker.copy()) for _ in classes]  # one for each thread
     with ThreadPoolExecutor(max_workers=min(len(classes), MAX_WORKERS)) as pool:
-        futures = [pool.submit(_run, cls, loaded.manifest, ctx) for cls in classes]
+        futures = [
+            pool.submit(_run, cls, loaded.manifest, own)
+            for cls, own in zip(classes, contexts, strict=True)
+        ]
         # Collected in submission order, so the result does not depend on thread timing.
         outcomes = [future.result() for future in futures]
+    masker.learn(own.masker for own in contexts)
 
     llm_tried = judge is not None and any(cls.engine is Engine.LLM for cls in classes)
     llm_complete = llm_tried and not any(

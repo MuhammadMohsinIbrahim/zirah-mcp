@@ -10,6 +10,7 @@ from collections.abc import Iterable, Sequence
 
 from zirah.analyzers.common import TextField
 from zirah.loaders.bundle import Bundle, BundleFile
+from zirah.masking import may_cut
 from zirah.models import (
     Coverage,
     CoverageArea,
@@ -83,7 +84,9 @@ def manifest_coverage(skipped: Sequence[BundleFile]) -> tuple[Coverage, ...]:
 
 
 def _cut(place: str) -> str:
-    return place if len(place) <= MAX_PLACE_CHARS else place[: MAX_PLACE_CHARS - 1] + "…"
+    if len(place) <= MAX_PLACE_CHARS or not may_cut(place):
+        return place
+    return place[: MAX_PLACE_CHARS - 1] + "…"
 
 
 def _gap(reason: CoverageReason, detail: str) -> CoverageGap:
