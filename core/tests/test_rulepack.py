@@ -50,7 +50,7 @@ def rules_file(*rules: str) -> str:
 
 def test_bundled_pack_loads() -> None:
     pack = load_rulepack()
-    assert pack.version == "2026.12.4"
+    assert pack.version == "2026.12.5"
     assert len({rule.id for rule in pack.rules}) == len(pack.rules)
 
 
@@ -305,6 +305,11 @@ def test_llm_rules_never_match_and_are_kept_apart(tmp_path: Path) -> None:
 def test_llm_categories_must_be_snake_case(tmp_path: Path, category: str) -> None:
     with pytest.raises(RulePackError, match="llm categories must be snake_case"):
         load_one(tmp_path, "llm", [category])
+
+
+def test_masking_rules_name_a_known_case(tmp_path: Path) -> None:
+    with pytest.raises(RulePackError, match="unknown masking case 'other'"):
+        load_one(tmp_path, "masking", ["other"])
 
 
 # --- Sensitive data catalog and chain rules ----------------------------------------------

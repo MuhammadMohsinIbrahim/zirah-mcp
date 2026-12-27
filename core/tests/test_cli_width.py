@@ -83,7 +83,7 @@ def test_secrets_stay_redacted(width: int) -> None:
     assert_fits(out, width)
     for secret in D4_SECRETS:
         assert squashed(secret) not in squashed(out)
-    assert "****" in out
+    assert "<redacted:" in squashed(out)
 
 
 def test_discover_with_nothing_configured(

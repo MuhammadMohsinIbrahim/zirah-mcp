@@ -29,7 +29,7 @@ def test_header_comes_first_with_grade_score_and_meaning(tmp_path: Path) -> None
     text = terminal.plain_text(outcome)
     lines = text.splitlines()
     assert lines[0] == "Zirah scan report"
-    start = lines.index("Server  ops 1.0")
+    start = lines.index("Server  ops, version 1.0")
     assert lines[start + 1 : start + 6] == [
         "",
         " Grade F   Trust score 39/100",
@@ -37,7 +37,7 @@ def test_header_comes_first_with_grade_score_and_meaning(tmp_path: Path) -> None
         "Capped at 39 (from 60): 1 critical finding with high confidence.",
         "1 finding at 1 location: 1 critical",
     ]
-    assert "AKIA****" in text
+    assert "<redacted:" in text
     assert "AKIAZIRAHFAKE7Q2M4X9" not in squashed(text)
     assert "Score: 100 - 40 points (deductions rounded up) = 60, capped at 39." in text
 

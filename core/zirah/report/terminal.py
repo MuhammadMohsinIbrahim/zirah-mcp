@@ -7,14 +7,14 @@ markup), so a manifest cannot inject styles, links or terminal escapes.
 
 from __future__ import annotations
 
-from rich.console import Console, Group, RenderableType
+from rich.console import Group, RenderableType
 from rich.padding import Padding
 from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
+from zirah.boundary import plain_text as plain
 from zirah.models import Grade, ScanResult, Severity
-from zirah.report import common
 from zirah.report.common import (
     GRADE_MEANING,
     SAME_TEXT,
@@ -75,13 +75,9 @@ def render(scan: Scan) -> RenderableType:
     return Group(*parts)
 
 
-def print_report(scan: Scan, console: Console) -> None:
-    console.print(render(scan), crop=False)  # a long link may be wider than the terminal
-
-
 def plain_text(scan: Scan, width: int = REPORT_WIDTH) -> str:
     """The report without colors, e.g. for ``--output report.txt``."""
-    return common.plain_text(render(scan), width)
+    return plain(render(scan), width)
 
 
 def _header(scan: Scan) -> RenderableType:
@@ -91,7 +87,7 @@ def _header(scan: Scan) -> RenderableType:
     lines.append("Target  ", style="dim")
     lines.append(escape_text(target_label(result.target)) + "\n")
     if scan.manifest.server_name or scan.manifest.server_version:
-        server = " ".join(
+        server = ", version ".join(
             escape_text(part)
             for part in (scan.manifest.server_name, scan.manifest.server_version)
             if part
@@ -149,7 +145,7 @@ def _coverage(result: ScanResult) -> Text:
 def _location(scan: Scan, group: LocationGroup) -> RenderableType:
     heading = Text()
     heading.append(describe_location(group.location, scan.manifest), style="bold")
-    heading.append(f"  {escape_text(group.location)}", style="dim")
+    heading.append(f"  ({escape_text(group.location)})", style="dim")
 
     rows = Table.grid(padding=(0, 2))
     rows.add_column(width=8, no_wrap=True)

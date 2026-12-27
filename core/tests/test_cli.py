@@ -11,10 +11,11 @@ import pytest
 from conftest import flat, squashed
 from typer.testing import CliRunner
 
-from zirah import __version__
+from zirah import __version__, boundary
 from zirah.analyzers.base import Analyzer, ScanContext
 from zirah.analyzers.d1_tool_poisoning import ToolPoisoning
-from zirah.cli import EXIT_CLEAN, EXIT_ERROR, EXIT_FINDINGS, _safe_stdout, app
+from zirah.cli import EXIT_CLEAN, EXIT_ERROR, EXIT_FINDINGS, app
+from zirah.masking import PLACEHOLDER
 from zirah.models import Engine, Finding, Manifest, Module, ScanResult
 
 FIXTURES = Path(__file__).parent / "fixtures" / "analyzers"
@@ -46,7 +47,7 @@ def test_malicious_scan_shows_grade_score_and_findings_grouped_by_location() -> 
     assert out.index("Grade F") < out.index("CRITICAL")
     assert 'tool "add" › description' in flat(out)
     # three findings at /tools/0/description, one location heading
-    assert out.count("/tools/0/description\n") == 1
+    assert out.count("(/tools/0/description)\n") == 1
     assert "Fix: Remove the reference unless the tool needs it." in flat(out)
 
 
@@ -102,7 +103,7 @@ def test_secrets_never_reach_the_terminal_report() -> None:
     _, out, _ = invoke("scan", D4)
     assert "ghp_ZirahFakeTokenNotReal7f3a9c1e2b4d608" not in squashed(out)
     assert "zirah_fake_4f9c2e71b8d3a605" not in squashed(out)
-    assert "****" in out
+    assert PLACEHOLDER.search(out)
 
 
 def test_manifest_text_cannot_inject_markup_or_escapes(tmp_path: Path) -> None:
@@ -163,7 +164,8 @@ def test_analyzer_failure_warns_and_exits_2(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr("zirah.scan.discover_analyzers", lambda: [Crashing, ToolPoisoning])
     code, out, err = invoke("scan", D1, "--fail-on", "none")
     assert code == EXIT_ERROR
-    assert "warning: analyzer test-cli-crashing failed: RuntimeError: boom" in err
+    assert "warning: analyzer test-cli-crashing failed: RuntimeError at " in err
+    assert "boom" not in err  # the message could quote the scanned text
     assert "the scan is incomplete" in flat(out)
     assert "Grade F" in out
 
@@ -187,7 +189,7 @@ def test_non_utf8_console_gets_escapes_instead_of_crashing(
     raw = io.BytesIO()
     stream = io.TextIOWrapper(raw, encoding="cp1252")
     monkeypatch.setattr(sys, "stdout", stream)
-    _safe_stdout()
+    boundary.prepare()
     assert stream.errors == "backslashreplace"
     stream.write(chr(0x4E2D))
     stream.flush()

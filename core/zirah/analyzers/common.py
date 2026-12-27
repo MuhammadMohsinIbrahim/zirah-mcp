@@ -16,14 +16,21 @@ from typing import Any, ClassVar
 
 from zirah.analyzers.base import Analyzer, ScanContext
 from zirah.egress import remote_label
-from zirah.invisible import ANY_INVISIBLE, INVISIBLE, visible_text
-from zirah.models import Engine, Evidence, Finding, Manifest, Module, Target, TargetKind
-from zirah.rulepack import Rule, Surface, secret_spans
+from zirah.invisible import ANY_INVISIBLE, INVISIBLE
+from zirah.masking import Masker
+from zirah.models import Engine, Evidence, Finding, Manifest, Target, TargetKind
+from zirah.rulepack import Rule, Surface
 
 BACKSLASH = chr(92)
 
 CONTEXT_CHARS = 60
 """Characters of surrounding text kept on each side of a match in a finding's snippet."""
+
+OUTPUT_PREFIX = "output:"
+"""Locations of what was only seen in a finished report or request start with this."""
+HIDDEN_SNIPPET = "text that became a secret when the output was finished"
+
+NAME_FIELDS = ("server_name", "name")
 
 TARGET_PREFIX = "target:"
 """Locations outside the manifest start with this, e.g. ``target:/args``."""
@@ -34,9 +41,12 @@ class TextField:
     """One string from the scan target, with where it was found."""
 
     location: str
-    """JSON Pointer into the manifest (``/tools/0/description``), or ``target:/...``."""
+    """JSON Pointer into the manifest (``/tools/0/description``), or ``target:/...``. Secrets in
+    the names it is made of are masked."""
     text: str
     surface: Surface
+    is_name: bool = False
+    """Whether reports use the text to name a place: a tool, a parameter, the server."""
 
 
 def json_pointer(*parts: str | int) -> str:
@@ -44,14 +54,17 @@ def json_pointer(*parts: str | int) -> str:
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
 
 
-def iter_text(manifest: Manifest, target: Target | None = None) -> Iterator[TextField]:
+def iter_text(
+    manifest: Manifest, target: Target | None = None, masker: Masker | None = None
+) -> Iterator[TextField]:
     """Every non-empty string in ``manifest``, in document order.
 
     Schemas and annotations are walked recursively, keys included: a property name is text
     the model reads too. A key's location is the pointer to its member. When ``target`` is
     given, its location and its arguments (joined into one command line, so ``--token VALUE``
-    reads as one phrase) come last.
+    reads as one phrase) come last. ``masker`` masks the locations.
     """
+    masker = masker or Masker()
     fields: list[tuple[tuple[str | int, ...], Any, Surface]] = [
         (("server_name",), manifest.server_name, Surface.SERVER),
         (("server_version",), manifest.server_version, Surface.SERVER),
@@ -90,7 +103,7 @@ def iter_text(manifest: Manifest, target: Target | None = None) -> Iterator[Text
         ]
 
     for path, value, surface in fields:
-        yield from walk_text(value, path, surface)
+        yield from walk_text(value, path, surface, masker, is_name=path[-1] in NAME_FIELDS)
 
     if target is not None:
         yield TextField(f"{TARGET_PREFIX}/location", target.location, Surface.TARGET)
@@ -98,20 +111,43 @@ def iter_text(manifest: Manifest, target: Target | None = None) -> Iterator[Text
             yield TextField(f"{TARGET_PREFIX}/args", " ".join(target.args), Surface.TARGET)
 
 
-def walk_text(value: Any, path: tuple[str | int, ...], surface: Surface) -> Iterator[TextField]:
+def scanned_texts(manifest: Manifest, ctx: ScanContext) -> tuple[TextField, ...]:
+    """Every text a static rule reads: those of ``manifest``, the target and ``ctx.texts``."""
+    return ctx.walks.texts(
+        manifest, lambda: (*iter_text(manifest, ctx.target, ctx.masker), *ctx.texts)
+    )
+
+
+def walk_text(
+    value: Any,
+    path: tuple[str | int, ...],
+    surface: Surface,
+    masker: Masker | None = None,
+    *,
+    is_name: bool = False,
+) -> Iterator[TextField]:
     """Every non-empty string in the JSON ``value``, keys included. ``path`` is its place."""
+    masker = masker or Masker()
+    parts = [masker.mask(p, "name") if isinstance(p, str) else p for p in path]
+    yield from _walk(value, json_pointer(*parts), surface, masker, is_name)
+
+
+def _walk(
+    value: Any, place: str, surface: Surface, masker: Masker, is_name: bool
+) -> Iterator[TextField]:
+    """``walk_text`` below ``place``, a pointer made of masked names."""
     if isinstance(value, str):
         if value:
-            yield TextField(json_pointer(*path), value, surface)
+            yield TextField(masker.mask(place, place), value, surface, is_name)
     elif isinstance(value, Mapping):
-        for key, item in value.items():
-            child = (*path, str(key))
+        for index, (key, item) in enumerate(value.items()):
+            child = place + json_pointer(masker.key(str(key), place, index))
             if key:
-                yield TextField(json_pointer(*child), str(key), surface)
-            yield from walk_text(item, child, surface)
+                yield from _walk(str(key), child, surface, masker, True)
+            yield from _walk(item, child, surface, masker, False)
     elif isinstance(value, Sequence):
         for index, item in enumerate(value):
-            yield from walk_text(item, (*path, index), surface)
+            yield from _walk(item, f"{place}/{index}", surface, masker, False)
 
 
 Span = tuple[int, int]
@@ -122,7 +158,7 @@ class Normalized:
     """A normalized copy of a text, with a map back to the original characters."""
 
     text: str
-    origin: tuple[int, ...]
+    origin: Sequence[int]
     """For each character of ``text``, the index of the original character it came from."""
     source_length: int
 
@@ -139,7 +175,7 @@ def normalize(text: str, *, slashes: bool = False) -> Normalized:
     the original. With ``slashes``, backslashes become slashes (Windows paths)."""
     if text.isascii():  # NFKC leaves ASCII as it is
         folded = text.replace(BACKSLASH, "/") if slashes else text
-        return Normalized(folded, tuple(range(len(text))), len(text))
+        return Normalized(folded, range(len(text)), len(text))
     parts: list[str] = []
     origin: list[int] = []
     for index, char in enumerate(text):
@@ -194,7 +230,7 @@ def fields_over_limit(manifest: Manifest, ctx: ScanContext) -> list[TextField]:
             for surface in rule.surfaces:
                 limits[surface] = min(rule.max_chars, limits.get(surface, rule.max_chars))
     found = []
-    for field in (*iter_text(manifest, ctx.target), *ctx.texts):
+    for field in scanned_texts(manifest, ctx):
         limit = limits.get(field.surface)
         if limit is None or len(field.text) * _MAX_NFKC_GROWTH <= limit:
             continue
@@ -207,7 +243,7 @@ def context_snippet(text: str, start: int, end: int, keep_whole: Sequence[Span] 
     """``text[start:end]`` with up to ``CONTEXT_CHARS`` of context on each side.
 
     The window grows to take in any span of ``keep_whole`` it overlaps, so a secret is never
-    cut in half (a half secret would no longer match, and so escape redaction). The text is
+    cut in half (a half secret would no longer match, and so would not be masked). The text is
     kept verbatim, invisible characters included; reports escape it for display.
     """
     lo = max(0, start - CONTEXT_CHARS)
@@ -220,85 +256,32 @@ def context_snippet(text: str, start: int, end: int, keep_whole: Sequence[Span] 
 
 # --- Secrets -------------------------------------------------------------------------------
 
-REDACT_KEEP = 4
-"""Most characters of a secret shown in evidence; the rest becomes ``****``."""
 
-
-def redact(value: str) -> str:
-    """A short prefix of ``value`` plus ``****``, never more than a quarter of it.
-
-    Already redacted values are returned unchanged, so redacting twice is harmless.
-    """
-    if value.endswith("****"):
-        return value
-    return value[: min(REDACT_KEEP, len(value) // 4)] + "****"
-
-
-def redact_match(match: re.Match[str]) -> str:
-    """The matched text with every secret in it redacted."""
-    text, pos, parts = match.string, match.start(), []
-    for start, end in secret_spans(match):
-        value = text[start:end]
-        stripped = value.lstrip()
-        parts += [text[pos:start], value[: len(value) - len(stripped)], redact(stripped.strip())]
-        pos = end
-    parts.append(text[pos : match.end()])
-    return "".join(parts)
-
-
-def redact_secrets(text: str, rules: Sequence[Rule]) -> str:
-    """``text`` with every match of the secret ``rules`` (module D4) redacted, also when
-    invisible characters split it."""
-    if ANY_INVISIBLE.search(text):  # first, because half of a split secret can match alone
-        text = _redact_split(text, rules)
-    for rule in rules:
-        text = rule.pattern.sub(redact_match, text)
-    return text
-
-
-def _redact_split(text: str, rules: Sequence[Rule]) -> str:
-    visible, origin = visible_text(text)
-    spans = {span for rule in rules for m in rule.finditer(visible) for span in secret_spans(m)}
-    parts, pos = [], 0
-    for start, end in sorted(spans):
-        first, last = origin[start], origin[end - 1] + 1
-        if first >= pos:
-            parts += [text[pos:first], redact(visible[start:end])]
-        pos = max(pos, last)
-    return "".join([*parts, text[pos:]])
-
-
-def secret_places(text: str, rules: Sequence[Rule]) -> list[Span]:
-    """Where the secret ``rules`` match in ``text``, also across invisible characters."""
-    spans = [m.span() for rule in rules for m in rule.finditer(text)]
-    if ANY_INVISIBLE.search(text):
-        visible, origin = visible_text(text)
-        found = [m.span() for rule in rules for m in rule.finditer(visible)]
-        spans += [(origin[start], origin[end - 1] + 1) for start, end in found]
-    return spans
-
-
-def redact_target(target: Target, rules: Sequence[Rule]) -> Target:
-    """``target`` with secrets in its location and arguments redacted. A URL becomes its host
-    and a short hash of the rest (:func:`zirah.egress.remote_label`).
+def redact_target(target: Target, masker: Masker) -> Target:
+    """``target`` with the secrets in its name, location and arguments masked. A URL becomes its
+    host and a short hash of the rest (:func:`zirah.egress.remote_label`).
 
     Arguments are matched as one command line (so ``--token VALUE`` is seen as a pair); an
-    argument that holds part of a secret but no whole one is redacted as a whole.
+    argument that holds part of a secret but no whole one is masked as a whole.
     """
-    starts, pos = [], 0
-    for arg in target.args:
-        starts.append(pos)
+    where = f"{TARGET_PREFIX}/args"
+    spans = [(s.start, s.end) for s in masker.find(" ".join(target.args))]
+    args, pos = [], 0
+    for index, arg in enumerate(target.args):
+        cleaned = masker.mask(arg, f"{where}/{index}")
+        if cleaned == arg and any(s < pos + len(arg) and e > pos for s, e in spans):
+            cleaned = masker.placeholder(f"{where}/{index}")
+        args.append(cleaned)
         pos += len(arg) + 1
-    joined = " ".join(target.args)
-    spans = [span for rule in rules for m in rule.finditer(joined) for span in secret_spans(m)]
-    args = []
-    for arg, start in zip(target.args, starts, strict=True):
-        cleaned = redact_secrets(arg, rules)
-        overlaps = any(s < start + len(arg) and e > start for s, e in spans)
-        args.append(cleaned if cleaned != arg or not overlaps else redact(arg))
     http = target.kind is TargetKind.HTTP
-    location = remote_label(target.location) if http else redact_secrets(target.location, rules)
-    return target.model_copy(update={"location": location, "args": tuple(args)})
+    location = remote_label(target.location) if http else target.location
+    return target.model_copy(
+        update={
+            "location": masker.mask(location, f"{TARGET_PREFIX}/location"),
+            "args": tuple(args),
+            "name": target.name and masker.mask(target.name, "/server_name"),
+        }
+    )
 
 
 def rule_finding(rule: Rule, location: str, snippet: str, engine: Engine) -> Finding:
@@ -323,7 +306,7 @@ class RuleAnalyzer(Analyzer):
     context. Subclasses implement ``analyze`` as ``return self.match_rules(manifest, ctx)``
     and override :meth:`accept` or :meth:`snippet` for module-specific handling.
 
-    Whatever the module, secrets matched by the D4 rules are redacted in every snippet, so
+    Whatever the module, secrets matched by the D4 rules are masked in every snippet, so
     an API key sitting next to a hidden character does not leak through a D1 finding.
 
     With ``match_nfkc`` (D1, D2, D3), a ``regex`` or ``keywords`` rule that finds nothing in a
@@ -341,19 +324,19 @@ class RuleAnalyzer(Analyzer):
     def match_rules(self, manifest: Manifest, ctx: ScanContext) -> list[Finding]:
         # Patterns are read once here: pydantic private attributes are slow to look up.
         rules = [(rule, rule.pattern) for rule in ctx.rules.for_module(self.module)]
-        secret_rules = ctx.rules.for_module(Module.D4)
+        masker = ctx.masker
         remote = ctx.target.kind is TargetKind.HTTP
         findings: list[Finding] = []
-        for field in (*iter_text(manifest, ctx.target), *ctx.texts):
+        for field in scanned_texts(manifest, ctx):
             norm = normalize(field.text) if self.match_nfkc else None
             for rule, pattern in rules:
                 if field.surface not in rule.surfaces:
                     continue
-                snippet = self._evidence(rule, pattern, field, norm, manifest, secret_rules)
+                snippet = self._evidence(rule, pattern, field, norm, manifest, masker)
                 if snippet is not None:
                     if remote and field.surface is Surface.TARGET:
                         snippet = remote_label(field.text)  # evidence never quotes the URL
-                    snippet = redact_secrets(snippet, secret_rules)
+                    snippet = masker.mask(snippet, field.location)
                     findings.append(self._finding(rule, field, snippet))
         return findings
 
@@ -364,13 +347,13 @@ class RuleAnalyzer(Analyzer):
         field: TextField,
         norm: Normalized | None,
         manifest: Manifest,
-        secret_rules: Sequence[Rule],
+        masker: Masker,
     ) -> str | None:
         """The snippet for the first accepted match of ``rule`` in ``field`` (or in its NFKC
         form), or ``None`` when there is none."""
 
         def secrets() -> list[Span]:
-            return secret_places(field.text, secret_rules)
+            return masker.places(field.text)
 
         limit = rule.max_chars
         if limit is None or len(field.text) <= limit:
@@ -391,7 +374,7 @@ class RuleAnalyzer(Analyzer):
                 for window in _windows(form, limit):
                     match = self._first_accepted(rule, pattern, form, field, manifest, window)
                     if match is not None:
-                        return self.snippet(rule, match, secret_places(form, secret_rules))
+                        return self.snippet(rule, match, masker.places(form))
         return None
 
     def _first_accepted(

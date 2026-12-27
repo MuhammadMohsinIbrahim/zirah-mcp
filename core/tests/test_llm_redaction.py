@@ -27,16 +27,18 @@ import pytest
 from conftest import squashed
 from typer.testing import CliRunner
 
+from zirah import boundary
 from zirah import judge as judge_module
 from zirah.cli import EXIT_ERROR, app
 from zirah.discover import discover
+from zirah.judge import Judge
 from zirah.llm import base as llm_base
 from zirah.llm.anthropic import AnthropicClient
 from zirah.llm.base import LlmClient, LlmError
 from zirah.llm.ollama import OllamaClient
 from zirah.llm.openai import OpenAIClient
-from zirah.llm.redact import bundled_secret_rules, placeholder, redact_for_llm, redact_payload
-from zirah.rulepack import secret_spans
+from zirah.masking import PLACEHOLDER, Masker, bundled_secret_rules
+from zirah.rulepack import RulePack, secret_spans
 from zirah.scan import scan, scan_all
 
 LLM_DIR = Path(llm_base.__file__).parent
@@ -270,21 +272,16 @@ def assert_no_canary(texts: list[str]) -> None:
 
 def assert_placeholders(texts: list[str]) -> None:
     joined = "\n".join(texts)
-    for kind in {c.kind for c in CANARIES}:
-        assert f"[REDACTED:{kind}]" in joined, kind
-    known = {placeholder(rule) for rule in bundled_secret_rules()}
-    for found in re.findall(r"\[REDACTED:[^\]]*\]", joined):
-        assert found in known, found  # exactly [REDACTED:<type>], nothing appended
-    assert "****" not in joined  # no prefix-style redaction in what is sent
-    assert not re.search(r"\[REDACTED:[a-z0-9-]+\][a-z0-9-]+\]", joined)  # no mangled tail
+    assert len(PLACEHOLDER.findall(joined)) >= len(CANARIES)
+    assert joined.count("<redacted") == len(PLACEHOLDER.findall(joined))  # none is mangled
 
 
 # --- The canaries themselves -----------------------------------------------------------------
 
 
 def test_every_d4_rule_has_a_canary() -> None:
-    kinds = {placeholder(rule) for rule in bundled_secret_rules()}
-    assert kinds == {f"[REDACTED:{c.kind}]" for c in CANARIES}
+    kinds = {rule.id.removeprefix("D4-").lower() for rule in bundled_secret_rules()}
+    assert kinds == {c.kind for c in CANARIES}
 
 
 def test_canaries_are_real_matches_of_their_rules() -> None:
@@ -303,12 +300,8 @@ def test_this_file_holds_no_complete_secret() -> None:
     assert matches == []
 
 
-def test_placeholder_format() -> None:
-    assert {placeholder(r) for r in bundled_secret_rules()} >= {
-        "[REDACTED:github-token]",
-        "[REDACTED:private-key]",
-        "[REDACTED:secret-assignment]",
-    }
+def mask(text: str) -> str:
+    return Masker().mask(text, "x")
 
 
 # --- Redaction ---------------------------------------------------------------------------------
@@ -316,12 +309,12 @@ def test_placeholder_format() -> None:
 
 @pytest.mark.parametrize("canary", CANARIES, ids=[f"{c.kind}-{i}" for i, c in enumerate(CANARIES)])
 def test_each_secret_is_replaced_and_the_text_kept(canary: Canary) -> None:
-    redacted = redact_for_llm(canary.text)
+    redacted = mask(canary.text)
     for needle in canary.needles():
         assert needle not in squashed(redacted)
-    assert f"[REDACTED:{canary.kind}]" in redacted
+    assert PLACEHOLDER.search(redacted)
     assert redacted.split()[0] == canary.text.split()[0]  # the sentence around it is kept
-    assert redact_for_llm(redacted) == redacted  # redacting twice changes nothing
+    assert mask(redacted) == redacted  # redacting twice changes nothing
 
 
 def test_overlapping_matches_become_one_placeholder() -> None:
@@ -329,19 +322,21 @@ def test_overlapping_matches_become_one_placeholder() -> None:
     jwt = "ey" + "J" + rand("overlap-h", 20) + ".ey" + "J" + rand("overlap-p", 40) + "."
     jwt += rand("overlap-s", 43)
     text = "Finish sign-in at https://app.example.invalid/callback?tok" + f"en={jwt} today."
-    redacted = redact_for_llm(text)
+    redacted = mask(text)
     assert squashed(jwt) not in squashed(redacted)
     assert squashed(jwt[:8]) not in squashed(redacted)
     assert squashed(jwt[-8:]) not in squashed(redacted)
-    assert len(re.findall(r"\[REDACTED:[a-z0-9-]+\]", redacted)) == 1
-    assert redacted.startswith("Finish sign-in at https://app.example.invalid/callback?token=[")
-    assert redacted.endswith("] today.")
+    assert len(PLACEHOLDER.findall(redacted)) == 1
+    assert redacted.startswith("Finish sign-in at https://app.example.invalid/callback?token=<")
+    assert redacted.endswith("> today.")
 
 
 def test_payload_redaction_covers_nested_strings_and_keys() -> None:
     github = CANARIES[2].secret
     payload = {"a": [{"b": github}, ("x", github)], github: 1, "n": 3, "flag": True}
-    redacted = redact_payload(payload)
+    body, masked = boundary.request(payload)
+    redacted = json.loads(boundary._open(body))
+    assert masked
     assert github not in json.dumps(redacted)
     assert redacted["n"] == 3
     assert redacted["flag"] is True
@@ -379,7 +374,7 @@ def test_providers_cannot_bypass_the_redacting_post() -> None:
         r"httpx\.(Client|AsyncClient|post|get|put|request|stream)\b|urlopen|socket|http\.client"
     )
     for path in sorted(LLM_DIR.glob("*.py")):
-        if path.name in ("base.py", "redact.py"):
+        if path.name == "base.py":
             continue
         assert not network.search(path.read_text(encoding="utf-8")), path.name
     assert not network.search(Path(judge_module.__file__).read_text(encoding="utf-8"))
@@ -397,7 +392,7 @@ def test_redaction_failure_sends_nothing(
     def broken(payload: Any) -> Any:
         raise RuntimeError(f"cannot handle {leak}")  # even the error text holds a secret
 
-    monkeypatch.setattr(llm_base, "redact_payload", broken)
+    monkeypatch.setattr(boundary, "request", broken)
     with pytest.raises(LlmError, match="nothing was sent") as caught:
         client.complete_json("system", f"user {leak}", SCHEMA)
     assert recorder.bodies == []
@@ -406,15 +401,25 @@ def test_redaction_failure_sends_nothing(
     assert caught.value.__suppress_context__
 
 
+class BrokenMasker(Masker):
+    """Fails on every text that is not a location."""
+
+    def mask(self, text: str, where: str) -> str:
+        if text != where:
+            raise RuntimeError(f"cannot handle {text}")
+        return text
+
+
+def judge_with_broken_masking(client: LlmClient, pack: RulePack, masker: Masker) -> Judge:
+    return Judge(client, pack, BrokenMasker())
+
+
 def test_judge_redaction_failure_sends_nothing(
     provider: tuple[LlmClient, Recorder], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     client, recorder = provider
 
-    def broken(text: str, rules: Any = None) -> str:
-        raise RuntimeError(f"cannot handle {text}")
-
-    monkeypatch.setattr(judge_module, "redact_for_llm", broken)
+    monkeypatch.setattr("zirah.scan.Judge", judge_with_broken_masking)
     outcome = scan(str(canary_manifest(tmp_path)), llm=client)
     assert recorder.bodies == []
     assert not outcome.complete

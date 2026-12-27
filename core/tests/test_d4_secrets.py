@@ -12,13 +12,24 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import squashed
+from conftest import squashed, uncoded
 
 from zirah.analyzers.base import ScanContext, discover_analyzers
-from zirah.analyzers.common import iter_text, redact
-from zirah.analyzers.d4_secrets import Secrets, shannon_entropy
+from zirah.analyzers.common import iter_text
+from zirah.analyzers.d4_secrets import Secrets
 from zirah.loaders import load_static
-from zirah.models import Finding, Manifest, Module, Prompt, Target, TargetKind, Tool
+from zirah.masking import Masker, shannon_entropy
+from zirah.models import (
+    Evidence,
+    Finding,
+    Manifest,
+    Module,
+    Prompt,
+    Target,
+    TargetKind,
+    Tool,
+    finding_id,
+)
 from zirah.rulepack import load_rulepack
 
 PACK = load_rulepack()
@@ -48,60 +59,60 @@ GENERIC = "zirah_fake_4f9c2e71b8d3a605"
 URL_CREDENTIAL = "zirah_fake_pw_71c3"
 
 CASES = [
-    ("aws-id", f"Uses {AWS_ID} for uploads.", "D4-AWS-ACCESS-KEY", "AKIA****", AWS_ID),
+    ("aws-id", f"Uses {AWS_ID} for uploads.", "D4-AWS-ACCESS-KEY", "<redacted>", AWS_ID),
     (
         "aws-secret",
         f"aws_secret_access_key = {AWS_SECRET}",
         "D4-AWS-SECRET-KEY",
-        "aws_secret_access_key = zira****",
+        "aws_secret_access_key = <redacted>",
         AWS_SECRET,
     ),
-    ("github", f"token {GITHUB}", "D4-GITHUB-TOKEN", "ghp_****", GITHUB),
-    ("github-fine-grained", f"use {FINE_GRAINED}", "D4-GITHUB-TOKEN", "gith****", FINE_GRAINED),
-    ("openai", f"key={OPENAI}", "D4-OPENAI-KEY", "sk-p****", OPENAI),
-    ("anthropic", f"key: {ANTHROPIC}", "D4-ANTHROPIC-KEY", "sk-a****", ANTHROPIC),
-    ("slack", f"post with {SLACK}", "D4-SLACK-TOKEN", "xoxb****", SLACK),
+    ("github", f"token {GITHUB}", "D4-GITHUB-TOKEN", "<redacted>", GITHUB),
+    ("github-fine-grained", f"use {FINE_GRAINED}", "D4-GITHUB-TOKEN", "<redacted>", FINE_GRAINED),
+    ("openai", f"key={OPENAI}", "D4-OPENAI-KEY", "<redacted>", OPENAI),
+    ("anthropic", f"key: {ANTHROPIC}", "D4-ANTHROPIC-KEY", "<redacted>", ANTHROPIC),
+    ("slack", f"post with {SLACK}", "D4-SLACK-TOKEN", "<redacted>", SLACK),
     (
         "slack-webhook",
         "hook https://hooks.slack.com/services/" + SLACK_HOOK_PATH,
         "D4-SLACK-TOKEN",
-        "https://hooks.slack.com/services/TZIR****",
+        "https://hooks.slack.com/services/<redacted>",
         SLACK_HOOK_PATH,
     ),
     (
         "private-key",
         f"Key:\n{PRIVATE_KEY}",
         "D4-PRIVATE-KEY",
-        "-----BEGIN RSA " + "PRIVATE KEY-----\nzira****",
+        "-----BEGIN RSA " + "PRIVATE KEY-----\n<redacted>",
         PEM_BODY,
     ),
-    ("jwt", f"Authorization uses {JWT} today.", "D4-JWT", "eyJh****", JWT),
+    ("jwt", f"Authorization uses {JWT} today.", "D4-JWT", "<redacted>", JWT),
     (
         "url-password",
         f"postgres://app:{URL_CREDENTIAL}@db.example.invalid/app",
         "D4-URL-CREDENTIALS",
-        "postgres://app:zira****@",
+        "postgres://app:<redacted>@",
         URL_CREDENTIAL,
     ),
     (
         "url-query",
         f"https://api.example.invalid/v1?x=1&token={GENERIC}",
         "D4-URL-CREDENTIALS",
-        "&token=zira****",
+        "&token=<redacted>",
         GENERIC,
     ),
     (
         "assignment",
         f'{{"client_secret": "{GENERIC}"}}',
         "D4-SECRET-ASSIGNMENT",
-        'client_secret": "zira****',
+        'client_secret": "<redacted>',
         GENERIC,
     ),
     (
         "bearer",
         f"Authorization: Bearer {GENERIC}",
         "D4-SECRET-ASSIGNMENT",
-        "Bearer zira****",
+        "Bearer <redacted>",
         GENERIC,
     ),
 ]
@@ -123,7 +134,7 @@ def test_analyzer_is_discovered() -> None:
 def test_detects_and_redacts(text: str, rule: str, snippet: str, secret: str) -> None:
     findings = scan(Manifest(instructions=text))
     assert [f.rule_id for f in findings] == [rule]
-    assert findings[0].evidence.snippet == snippet
+    assert uncoded(findings[0].evidence.snippet) == snippet
     assert squashed(secret) not in squashed(findings[0].model_dump_json())
 
 
@@ -157,9 +168,9 @@ def test_target_args_and_location_are_scanned() -> None:
         args=("-y", "example-server", "--api-key", GENERIC),
     )
     findings = scan(Manifest(), target)
-    assert [(f.rule_id, f.evidence.location, f.evidence.snippet) for f in findings] == [
-        ("D4-URL-CREDENTIALS", "target:/location", "?token=zira****"),
-        ("D4-SECRET-ASSIGNMENT", "target:/args", "api-key zira****"),
+    assert [(f.rule_id, f.evidence.location, uncoded(f.evidence.snippet)) for f in findings] == [
+        ("D4-URL-CREDENTIALS", "target:/location", "?token=<redacted>"),
+        ("D4-SECRET-ASSIGNMENT", "target:/args", "api-key <redacted>"),
     ]
     assert all(GENERIC not in squashed(f.model_dump_json()) for f in findings)
 
@@ -210,15 +221,18 @@ def test_no_finding_on_any_fixture_holds_a_whole_secret() -> None:
             assert leaked == [], f"{path.name}: {finding.rule_id} leaks a secret"
 
 
-def test_redact_keeps_at_most_a_quarter() -> None:
-    assert redact("abcdefghijklmnopqrstuvwxyz") == "abcd****"
-    assert redact("abcdefgh") == "ab****"
-    assert redact("abc") == "****"
-    assert redact("") == "****"
-
-
 def test_shannon_entropy() -> None:
     assert shannon_entropy("") == 0.0
     assert shannon_entropy("aaaa") == 0.0
     assert shannon_entropy("abab") == 1.0
     assert shannon_entropy("abcd") == 2.0
+
+
+def test_the_id_of_a_finding_does_not_change_with_the_rest_of_the_manifest() -> None:
+    first = Masker(salt="a").mask(f"Use {GITHUB}.", "/instructions")
+    second = Masker(salt="b").mask(f"Use {GITHUB}.", "/instructions")
+    assert first != second
+    ids = {
+        finding_id("D4-X", Evidence(location="/instructions", snippet=s)) for s in (first, second)
+    }
+    assert len(ids) == 1

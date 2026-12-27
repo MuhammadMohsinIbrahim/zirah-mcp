@@ -60,7 +60,7 @@ location, evidence and fix. `zirah scan examples/benign/manifest.json` gets **A,
 **2. Check what is configured on your machine.** `discover` reads the MCP configs of Claude
 Desktop, Claude Code, Grok Build (formerly Cursor), VS Code and Devin Desktop (formerly
 Windsurf). It is read-only and offline: nothing is run or sent anywhere, and secrets in configs
-are redacted.
+are masked.
 
 ```bash
 zirah discover
@@ -142,7 +142,7 @@ with this model does not reliably catch these cases.
 <!-- numbers: written by core/tests/readme_numbers.py -->
 | What | Result |
 |---|---|
-| Detection rules | 50 (D1 21, D2 14, D3 4, D4 10, D7 1); 4 of them need the LLM judge |
+| Detection rules | 52 (D1 21, D2 14, D3 4, D4 12, D7 1); 4 of them need the LLM judge |
 | Our own benign samples with a false positive | 0 of 13 (INFO notes, which cost no points: 1) |
 | Attack cases from an external audit | 9 of 15 found. This is not a measure of accuracy on real servers. We changed rules after we saw these attacks. The other 6 are in the list above. |
 | Full test run for 0.1.1 | 1514 passed, 6 known gaps fail as expected, 100% line coverage |
@@ -201,7 +201,7 @@ list of those. Supported MCP protocol versions: 2024-11-05, 2025-03-26, 2025-06-
 |---|---|
 | 0 | No findings at or above `--fail-on` (default `high`; `info` fails on any finding, `none` never fails) |
 | 1 | At least one finding at or above `--fail-on` (`discover`: servers missing from the approved list) |
-| 2 | Usage error, target not loadable, report not writable, an analyzer failed, the LLM review did not finish, or part of the target could not be checked |
+| 2 | Usage error, target not loadable, report not writable, an analyzer failed, the LLM review did not finish, part of the target could not be checked, or any unexpected error. Also when a secret was still in the finished report: then nothing is written |
 
 ### Extension bundles (`.mcpb`, `.dxt`)
 
@@ -313,7 +313,7 @@ It also reads your approved list if there is one (see above).
 
 What the output shows: each server's client, name, command or URL, and the **names** of its
 environment variables and headers. Their **values** are never shown, and command arguments go
-through the same secret redaction as scan reports (for example `ghp_****`). A URL is shown as
+through the same masking as scan reports (for example `<redacted:ab12>`). A URL is shown as
 its host and a short hash of the rest, for example `https://mcp.example.com path#1f0c9a`,
 because a path or query can hold a token. In the approved list you can write the full URL or
 this short form. See
@@ -375,7 +375,10 @@ flowchart LR
   (critical + high confidence caps the score at 39), and lists every deducted point. INFO
   findings are notes: they are listed but cost no points, so 100 means no findings above
   INFO, and the score line counts them, for example `100/100 (1 info note)`.
-- **Reports** escape invisible characters and terminal sequences, and redact secrets.
+- **Reports** escape invisible characters and terminal sequences, and mask secrets as
+  `<redacted:ab12>`. No character of a secret is shown. The rule name says what kind it is.
+  Reports, notices, errors and LLM requests are all written by one module. It masks the finished
+  text again, checks it, and writes nothing if a secret is still there.
 
 The full design is in [SPEC.md](SPEC.md).
 

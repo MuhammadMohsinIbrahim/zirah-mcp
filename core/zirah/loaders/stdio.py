@@ -32,6 +32,7 @@ from zirah.loaders.mcp_client import (
     fetch_manifest,
 )
 from zirah.loaders.static import parse_manifest
+from zirah.masking import Masker
 from zirah.models import Target, TargetKind
 
 EXEC_WARNING: Final = (
@@ -43,7 +44,7 @@ have (the --docker runner is planned for v0.2)."""
 
 KILL_TIMEOUT_S: Final = 5.0
 """Longest wait for the process tree to die after it was told to."""
-STDERR_TAIL_BYTES: Final = 2000
+STDERR_TAIL_BYTES: Final = 16_384
 """Last bytes of the server's stderr kept for error messages."""
 
 _EOF: Final = object()
@@ -114,7 +115,8 @@ class StdioTransport(Transport):
         self._stderr = bytearray()
         self._closed = False
         threading.Thread(target=self._read_stdout, daemon=True).start()
-        threading.Thread(target=self._read_stderr, daemon=True).start()
+        self._stderr_reader = threading.Thread(target=self._read_stderr, daemon=True)
+        self._stderr_reader.start()
 
     # --- Transport ---------------------------------------------------------------------------
 
@@ -225,14 +227,26 @@ class StdioTransport(Transport):
             code = self.process.wait(timeout=1)
         except subprocess.TimeoutExpired:
             code = None
-        tail = bytes(self._stderr).decode("utf-8", "replace").strip()
+        self._stderr_reader.join(timeout=1)  # the last line may still be on its way
         message = f"{self.source}: the server closed its output"
         if code is not None:
             message += f" (exit code {code})"
-        if tail:
-            last = tail.splitlines()[-1]
+        if last := self._last_words():
             message += f"; last stderr line: {last[:300]!a}"
         return LoaderError(message)
+
+    def _last_words(self) -> str:
+        """The last line on stderr, masked before it is cut: half a secret matches no rule.
+
+        When the buffer lost the start of that line, the line is not shown, because it can begin
+        in the middle of a secret.
+        """
+        kept = bytes(self._stderr)
+        tail = kept.decode("utf-8", "replace").rstrip()
+        if len(kept) == STDERR_TAIL_BYTES and len(tail.splitlines()) == 1:
+            return "(too long to show)"
+        lines = Masker().mask(tail, "server error").splitlines()
+        return lines[-1].strip() if lines else ""
 
 
 def kill_process_tree(process: subprocess.Popen[bytes]) -> None:

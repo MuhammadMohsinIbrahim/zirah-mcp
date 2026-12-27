@@ -28,8 +28,8 @@ Report privately anything that harms a person *running* Zirah, for example:
   `discover` and `scan --all` must never execute anything)
 - `--allow-exec` limits that can be escaped: a server process that survives the scan, or
   time and size limits that can be bypassed
-- secrets from a manifest, a target's arguments or a client config appearing unredacted in
-  any report, log or error message
+- a secret from a manifest, a target's arguments, a client config or a server's error text that
+  can be read in a report, a request to an LLM provider or an error message
 - report output that can inject terminal escape sequences, markup or links into the user's
   terminal, a markdown renderer or GitHub code scanning
 - network access during `discover` or with `--llm none`, or data sent anywhere the user
@@ -52,10 +52,12 @@ Wrong findings on benign servers are
 Zirah's own code follows these rules. Changes, reviews and reports cite them as SECURITY.md
 P1, P2 and P3. Breaking one is a vulnerability, so please report it as described above.
 
-### P1: Secret values are never sent to a third party
+### P1: Secret values are never shown or sent to a third party
 
-Secrets that the D4 rules recognize are redacted before any text goes to an LLM provider,
-and if redaction fails, nothing is sent. Environment values and headers from MCP client
+Secrets that the D4 rules recognize are masked in everything Zirah shows, saves or sends to an LLM
+provider: texts, names, locations and error messages. All output goes through one module,
+`zirah/boundary.py`. It masks the finished text again and then checks it. If a secret is still
+there, nothing is written or sent and the exit code is 2. Environment values and headers from MCP client
 configs are never sent at all. A secret in a format the D4 rules do not know is not
 recognized, as [PRIVACY.md](PRIVACY.md) explains.
 

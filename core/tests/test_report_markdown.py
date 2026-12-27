@@ -71,7 +71,7 @@ def test_secrets_stay_redacted() -> None:
     text = markdown.render(fixture_scan("d4/leaked_keys"))
     assert "ghp_ZirahFakeTokenNotReal7f3a9c1e2b4d608" not in squashed(text)
     assert "zirah_fake_4f9c2e71b8d3a605" not in squashed(text)
-    assert "****" in text
+    assert "<redacted:" in text
 
 
 def test_grade_and_score_come_first() -> None:
@@ -187,10 +187,9 @@ class Crashing(Analyzer):
 
 def test_failed_analyzer_warning() -> None:
     text = markdown.render(fixture_scan("d1/hidden_instructions", [Crashing, ToolPoisoning]))
-    assert (
-        "> **Warning:** analyzer `test-md-crashing` failed (RuntimeError\\: boom); "
-        "the scan is incomplete." in text
-    )
+    assert "> **Warning:** analyzer `test-md-crashing` failed (RuntimeError at " in text
+    assert "the scan is incomplete." in text
+    assert "boom" not in text  # the message could quote the scanned text
 
 
 def test_cli_markdown_format() -> None:

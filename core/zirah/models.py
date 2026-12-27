@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal
 
@@ -297,6 +298,9 @@ class Evidence(_Model):
         return value[:kept] + _truncation_marker(len(value) - kept)
 
 
+_MASK_CODE = re.compile(r"<redacted:[0-9a-f]{4}>")
+
+
 def _truncation_marker(dropped: int) -> str:
     return f"…[truncated {dropped} chars]"
 
@@ -361,8 +365,13 @@ class Finding(_Model):
 
 
 def finding_id(rule_id: Any, evidence: Evidence) -> str:
-    """Deterministic 16-hex-char id for a finding: hash of rule, location and snippet."""
-    payload = canonical_json([rule_id, evidence.location, evidence.snippet])
+    """Deterministic 16-hex-char id for a finding: hash of rule, location and snippet.
+
+    The code of a masked secret (``<redacted:ab12>``) is left out. It changes with every change
+    of the manifest, and the id of an unchanged finding must not.
+    """
+    snippet = _MASK_CODE.sub("<redacted>", evidence.snippet)
+    payload = canonical_json([rule_id, evidence.location, snippet])
     return hashlib.sha256(payload).hexdigest()[:16]
 
 

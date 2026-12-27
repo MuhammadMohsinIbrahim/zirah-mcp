@@ -5,19 +5,38 @@ from __future__ import annotations
 import importlib
 import inspect
 import pkgutil
+import threading
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from types import ModuleType
 from typing import TYPE_CHECKING, ClassVar
 
 from zirah.llm.base import LlmClient
+from zirah.masking import Masker
 from zirah.models import Engine, Finding, Manifest, Module, Target
 from zirah.rulepack import RulePack
 
 if TYPE_CHECKING:
     from zirah.analyzers.common import TextField
     from zirah.judge import Judge
+
+
+class Walks:
+    """Remembers the texts of the manifest last walked, so analyzers that run at the same time
+    share one walk."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._last: tuple[Manifest, tuple[TextField, ...]] | None = None
+
+    def texts(
+        self, manifest: Manifest, collect: Callable[[], Iterable[TextField]]
+    ) -> tuple[TextField, ...]:
+        with self._lock:
+            if self._last is None or self._last[0] is not manifest:
+                self._last = manifest, tuple(collect())
+            return self._last[1]
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +55,10 @@ class ScanContext:
     """The scan's LLM judge when an LLM is configured; the LLM analyzers read it."""
     texts: tuple[TextField, ...] = ()
     """Text outside the manifest that the static rules check too (see ``Loaded.texts``)."""
+    masker: Masker = field(default_factory=Masker)
+    """Masks secrets in everything an analyzer reports."""
+    walks: Walks = field(default_factory=Walks, repr=False, compare=False)
+    """The texts of the manifest, collected once for all analyzers."""
 
 
 class AnalyzerError(Exception):

@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from conftest import flat, unstyled
+from test_llm_redaction import judge_with_broken_masking
 from typer.testing import CliRunner
 
 from zirah import judge as judge_module
@@ -23,7 +24,7 @@ from zirah.discover import DiscoveredServer
 from zirah.llm import LlmError, resolve
 from zirah.llm.ollama import OllamaClient
 from zirah.loaders import load_static
-from zirah.models import Engine, Finding, LlmReason, LlmStatus, Manifest, ScanResult, ScanSession
+from zirah.models import Engine, Finding, LlmReason, LlmStatus, Manifest, ScanResult
 from zirah.report import json as json_report
 from zirah.report import markdown, sarif, session, terminal
 from zirah.report.common import LLM_INCOMPLETE, LLM_REASON, llm_incomplete_text
@@ -61,10 +62,7 @@ def outputs(outcome: Scan) -> dict[str, str]:
     server = DiscoveredServer(
         client="cursor", scope="user", config_path="x", name="s", kind="stdio", command="x"
     )
-    run = SessionScan(
-        session=ScanSession(results=(outcome.result,)),
-        entries=(SessionEntry(server, "scanned", scan=outcome),),
-    )
+    run = SessionScan((SessionEntry(server, "scanned", scan=outcome),))
     return {
         "terminal": terminal.plain_text(outcome),
         "markdown": markdown.render(outcome),
@@ -100,14 +98,15 @@ def test_a_rate_limit_is_an_http_error() -> None:
     check_incomplete(judged(lambda _: httpx.Response(429)), LlmReason.HTTP_ERROR)
 
 
-@pytest.mark.parametrize("where", ["zirah.judge.redact_for_llm", "zirah.llm.base.redact_payload"])
+@pytest.mark.parametrize("where", ["zirah.scan.Judge", "zirah.boundary.request"])
 def test_failed_redaction_is_recorded_and_sends_nothing(
     where: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def broken(*args: Any) -> Any:
         raise RuntimeError(LEAK)
 
-    monkeypatch.setattr(where, broken)
+    in_judge = where == "zirah.scan.Judge"
+    monkeypatch.setattr(where, judge_with_broken_masking if in_judge else broken)
     sent: list[httpx.Request] = []
     outcome = judged(lambda request: sent.append(request) or reply("{}"))  # type: ignore[func-returns-value]
     check_incomplete(outcome, LlmReason.REDACTION_FAILED)

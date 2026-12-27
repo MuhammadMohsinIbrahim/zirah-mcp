@@ -31,6 +31,9 @@ uv run pytest
 launchers in `.venv\Scripts`, run the tools as modules: `uv run python -m pytest`,
 `uv run python -m mypy core`, `uv run python -m zirah`.
 
+Tests that measure time run once a day in the "Speed" workflow and not on pull requests. To run
+them yourself: `uv run pytest -m speed --no-cov`.
+
 ## Workflow
 
 - Open an issue first for anything larger than a small fix, so we can agree on the approach.

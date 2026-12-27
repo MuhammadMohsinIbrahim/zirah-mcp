@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
-from zirah.analyzers.common import TARGET_PREFIX
+from zirah.analyzers.common import OUTPUT_PREFIX, TARGET_PREFIX
 from zirah.models import Finding, Severity, Target, TargetKind
 from zirah.report.common import llm_incomplete_text, more_matches_text
 from zirah.report.markdown import md_text
@@ -144,7 +144,8 @@ def _result(
     location: dict[str, Any] = {
         "logicalLocations": [{"fullyQualifiedName": finding.evidence.location, "kind": "member"}]
     }
-    if artifact is not None and not finding.evidence.location.startswith(TARGET_PREFIX):
+    outside = finding.evidence.location.startswith((TARGET_PREFIX, OUTPUT_PREFIX))
+    if artifact is not None and not outside:
         location["physicalLocation"] = {"artifactLocation": {"uri": artifact, "index": 0}}
     return {
         "ruleId": finding.rule_id,

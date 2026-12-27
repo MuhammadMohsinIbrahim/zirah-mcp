@@ -17,7 +17,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal, get_args
@@ -26,8 +26,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from zirah.analyzers.common import redact_target
-from zirah.models import Module, Target, TargetKind
-from zirah.rulepack import Rule, load_rulepack
+from zirah.masking import Masker
+from zirah.models import Target, TargetKind
 
 Client = Literal["claude-desktop", "claude-code", "cursor", "vscode", "windsurf"]
 """``cursor`` is now Grok Build and ``windsurf`` is now Devin Desktop. The ids stay, because
@@ -99,6 +99,8 @@ class DiscoveredServer(BaseModel):
     """The arguments as configured (``args`` is the redacted copy for display)."""
     raw_url: str | None = Field(default=None, exclude=True, repr=False)
     """The URL as configured (``url`` is its label for display, see ``egress``)."""
+    raw_name: str | None = Field(default=None, exclude=True, repr=False)
+    """The name as configured, when ``name`` had a secret in it that is masked."""
 
     def target(self) -> Target:
         """The target to scan, with the configured (unredacted) URL or arguments. Scan
@@ -317,7 +319,7 @@ def discover(
         appdata = Path(env["APPDATA"])
     if localappdata is None and platform == "windows" and env.get("LOCALAPPDATA"):
         localappdata = Path(env["LOCALAPPDATA"])
-    secret_rules = load_rulepack().for_module(Module.D4)
+    masker = Masker()
 
     servers: list[DiscoveredServer] = []
     files: list[ConfigFile] = []
@@ -340,7 +342,7 @@ def discover(
         from_file = [
             server
             for scope, name, raw in _entries(location, data)
-            if (server := _server(location, scope, name, raw, secret_rules, warnings)) is not None
+            if (server := _server(location, scope, name, raw, masker, warnings)) is not None
         ]
         servers += from_file
         files.append(
@@ -391,7 +393,7 @@ def _different_claude_configs(
     }
     for s in servers:
         if s.client == "claude-desktop":
-            listed[s.config_path][s.name] = (s.command, s.raw_args, s.raw_url, s.env)
+            listed[s.config_path][s.raw_name or s.name] = (s.command, s.raw_args, s.raw_url, s.env)
     every = dict.fromkeys(name for found in listed.values() for name in found)
     different = [
         name
@@ -466,10 +468,12 @@ def _server(
     scope: str,
     name: str,
     raw: Any,
-    secret_rules: Sequence[Rule],
+    masker: Masker,
     warnings: list[str],
 ) -> DiscoveredServer | None:
-    where = f"{location.path}: server {name!r}"
+    place = masker.mask(f"{location.path}: {scope}", "place")
+    shown = masker.mask(name, f"{place}/name")
+    where = f"{location.path}: server {shown!r}"
     if not isinstance(raw, dict):
         warnings.append(f"{where}: not an object, skipped")
         return None
@@ -480,12 +484,13 @@ def _server(
     headers = _mapping(raw.get("headers"))
     common: dict[str, Any] = {
         "client": location.client,
-        "scope": scope,
+        "scope": masker.mask(scope, "scope"),
         "config_path": str(location.path),
         "install": location.install,
-        "name": name,
-        "env_keys": tuple(sorted(str(k) for k in env)),
-        "header_keys": tuple(sorted(str(k) for k in headers)),
+        "name": shown,
+        "raw_name": name if shown != name else None,
+        "env_keys": _names(env, f"{place}/{shown}/env", masker),
+        "header_keys": _names(headers, f"{place}/{shown}/headers", masker),
         "env": {str(k): str(v) for k, v in env.items() if isinstance(v, str | int | float)},
     }
     if isinstance(url, str) and url and not command:
@@ -494,7 +499,7 @@ def _server(
             transport = "sse"
         elif declared in ("http", "streamable-http", "streamablehttp"):
             transport = "streamable-http"
-        target = redact_target(Target(kind=TargetKind.HTTP, location=url), secret_rules)
+        target = redact_target(Target(kind=TargetKind.HTTP, location=url), masker)
         return DiscoveredServer(
             kind="http", url=target.location, raw_url=url, transport=transport, **common
         )
@@ -503,13 +508,17 @@ def _server(
         args: list[Any] = raw_args if isinstance(raw_args, list) else []
         configured = tuple(str(a) for a in args)
         target = redact_target(
-            Target(kind=TargetKind.STDIO, location=command, args=configured), secret_rules
+            Target(kind=TargetKind.STDIO, location=command, args=configured), masker
         )
         return DiscoveredServer(
             kind="stdio", command=target.location, args=target.args, raw_args=configured, **common
         )
     warnings.append(f"{where}: no command or url, skipped")
     return None
+
+
+def _names(values: Mapping[Any, Any], where: str, masker: Masker) -> tuple[str, ...]:
+    return tuple(masker.key(str(k), where, i) for i, k in enumerate(sorted(values, key=str)))
 
 
 def _mapping(value: Any) -> dict[Any, Any]:
@@ -556,7 +565,7 @@ def _read_approved(path: Path, warnings: list[str]) -> list[dict[str, str]] | No
 def _matches(server: DiscoveredServer, entry: Mapping[str, str]) -> bool:
     """Whether every key of ``entry`` matches. A URL matches as configured, or as shown."""
     actual: dict[str, tuple[str | None, ...]] = {
-        "name": (server.name,),
+        "name": (server.raw_name or server.name,),
         "client": (server.client,),
         "command": (server.command_line,) if server.kind == "stdio" else (),
         "url": (server.raw_url, server.url),

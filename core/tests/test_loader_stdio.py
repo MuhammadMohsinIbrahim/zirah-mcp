@@ -199,7 +199,7 @@ def test_secrets_in_arguments_are_redacted_in_the_result() -> None:
     token = "ghp_" + "Zf7a9c1e2b4d6" * 3
     result = scan(PYTHON, [SERVER, "--token", token], allow_exec=True).result
     assert token not in squashed(result.model_dump_json())
-    assert result.target.args[-1].endswith("****")
+    assert result.target.args[-1].startswith("<redacted:")
     assert any(
         f.rule_id == "D4-GITHUB-TOKEN" and f.evidence.location == "target:/args"
         for f in result.findings
@@ -218,5 +218,5 @@ def test_cli_runs_with_the_flag_and_prints_the_warning() -> None:
     )
     assert result.exit_code == EXIT_FINDINGS
     assert result.stderr.startswith(f"Warning: {EXEC_WARNING}")
-    assert "fake-server 9.9.9" in result.stdout
+    assert "fake-server, version 9.9.9" in result.stdout
     assert "--era modern" in flat(result.stdout)  # the target line may wrap

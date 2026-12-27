@@ -7,7 +7,7 @@ never appear; only their names do.
 
 from __future__ import annotations
 
-from rich.console import Console, Group, RenderableType
+from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
@@ -101,10 +101,6 @@ def render(discovery: Discovery) -> RenderableType:
         Text(f"Warning: {escape_text(warning)}", style="yellow") for warning in discovery.warnings
     )
     return Group(*parts)
-
-
-def print_report(discovery: Discovery, console: Console) -> None:
-    console.print(render(discovery))
 
 
 def _heading(file: ConfigFile) -> Text:

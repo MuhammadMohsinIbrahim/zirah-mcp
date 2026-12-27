@@ -16,7 +16,7 @@ from collections.abc import Iterator, Sequence
 from enum import StrEnum
 from importlib.resources import as_file, files
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlsplit
 
 import yaml
@@ -34,6 +34,9 @@ from pydantic import (
 from zirah.models import Confidence, Module, Owasp, Severity
 
 PACK_FILE = "pack.yaml"
+NOT_TEXT = ("llm", "chain", "masking")
+"""Kinds of rules that never match text themselves."""
+MaskingCase = Literal["secret_in_name", "hidden_secret"]
 ASSETS_FILE = "assets.yaml"
 
 RuleId = Annotated[str, StringConstraints(pattern=r"^D\d{1,2}-[A-Z0-9]+(?:-[A-Z0-9]+)*$")]
@@ -113,6 +116,8 @@ class Rule(BaseModel):
     - ``llm``: each entry is a category the optional LLM judge may report (``snake_case``).
       These rules never match text themselves; they give the judge's findings their id,
       severity, confidence ceiling, OWASP mapping and remediation.
+    - ``masking``: each entry names a case the D4 analyzer reports itself, because no pattern
+      can: ``secret_in_name`` and ``hidden_secret``. These rules never match text themselves.
     - ``chain``: each entry is an asset id from the pack's ``assets.yaml``. The rule never
       matches text itself: its analyzer builds each finding's level from source, directive
       and sink (see :class:`Catalog`). ``severity`` and ``confidence`` are the highest the
@@ -145,7 +150,7 @@ class Rule(BaseModel):
     owasp: Annotated[tuple[Owasp, ...], Field(min_length=1)]
     title: NonEmptyStr
     remediation: NonEmptyStr
-    kind: Literal["regex", "keywords", "codepoints", "llm", "chain"]
+    kind: Literal["regex", "keywords", "codepoints", "llm", "chain", "masking"]
     patterns: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
     ignore_case: bool = True
     surfaces: Annotated[tuple[Surface, ...], Field(min_length=1)] = MANIFEST_SURFACES
@@ -214,6 +219,11 @@ def _compile(rule: Rule, patterns: Sequence[str] | None = None) -> re.Pattern[st
         if bad:
             raise ValueError(f"llm categories must be snake_case, got {bad[0]!r}")
         return re.compile(r"(?!)")  # matches nothing: the judge reports these, not a regex
+    if rule.kind == "masking":
+        bad = [p for p in rule.patterns if p not in get_args(MaskingCase)]
+        if bad:
+            raise ValueError(f"unknown masking case {bad[0]!r}")
+        return re.compile(r"(?!)")  # matches nothing: the D4 analyzer reports these
     if rule.kind == "chain":
         bad = [p for p in rule.patterns if not _ASSET_ID.fullmatch(p)]
         if bad:
@@ -417,8 +427,14 @@ class RulePack(BaseModel):
         return self
 
     def for_module(self, module: Module) -> tuple[Rule, ...]:
-        """The text-matching rules of ``module`` (``llm`` and ``chain`` rules are left out)."""
-        return tuple(r for r in self.rules if r.module is module and r.kind not in ("llm", "chain"))
+        """The text-matching rules of ``module`` (``llm``, ``chain`` and ``masking``
+        rules are left out)."""
+        return tuple(r for r in self.rules if r.module is module and r.kind not in NOT_TEXT)
+
+    def masking_rule(self, case: MaskingCase) -> Rule | None:
+        """The rule that reports ``case``, if the pack has one."""
+        cases = (r for r in self.rules if r.kind == "masking" and case in r.patterns)
+        return next(cases, None)
 
     def llm_rules(self) -> tuple[Rule, ...]:
         """The rules the LLM judge reports under, every module."""

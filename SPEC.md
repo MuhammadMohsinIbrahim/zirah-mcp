@@ -133,6 +133,8 @@ ScanSession { results[] }                                   (v0.1, for scan --al
 
 **LLM review:** `llm` is set when a review was tried. `engines_used` lists `llm` only when the review finished. An incomplete review has one of these reasons: `timeout`, `connection`, `http_error`, `invalid_reply`, `redaction_failed`, `internal_error`.
 
+**Secrets in output:** a secret is shown as `<redacted:ab12>`. The code comes from the manifest hash and the place, never from the secret. A name that holds one is shown with its number, such as `tool[3] <redacted:ab12>`, and gets its own finding, `D4-SECRET-IN-NAME`. A secret that is split by line breaks or invisible characters, or written with escapes, HTML codes or percent signs, gets `D4-REDACTION-EVASION`. All output goes through `boundary.py`, which masks the finished text again and writes nothing if a secret is still there (exit code 2).
+
 **Long texts:** a rule with `max_chars` reads the start and the end of a longer text. Runs of padding count as one character. `coverage` then names the text with the reason `size_limit`, and the scan is incomplete.
 
 **Extension bundles:** a `.mcpb` or `.dxt` file is read in memory, one file at a time. It is never unpacked to disk, and nothing in it is run. The tools, prompts and recorded server answers in its `manifest.json` become the `Manifest`; every other text in it (commands, settings, translations) is checked with the same rules. Rules with the surface `files` or `file_names` run on the bundled files and their names. An archive that programs could read in different ways is refused. `coverage` lists what was not inspected and why, see [ADR 0001](docs/adr/0001-incomplete-scans-of-bundles.md).

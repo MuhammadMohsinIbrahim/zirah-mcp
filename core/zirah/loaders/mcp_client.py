@@ -30,6 +30,7 @@ from typing import Any, Final
 
 from zirah import __version__
 from zirah.loaders.base import LoaderError
+from zirah.masking import Masker
 
 MODERN_VERSIONS: Final = ("2026-07-28",)
 """Protocol versions with the stateless per-request ``_meta`` envelope."""
@@ -321,5 +322,7 @@ def _supported(data: Any) -> list[str]:
 
 
 def _short(value: Any, limit: int = 200) -> str:
-    text = str(value)
+    """Text from the server for an error message. It is masked before it is cut, because half
+    a secret matches no rule."""
+    text = Masker().mask(str(value), "server error")
     return text if len(text) <= limit else text[: limit - 1] + "…"

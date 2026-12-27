@@ -5,9 +5,9 @@ Severe findings. Do not use this server until they are fixed.
 | | |
 |---|---|
 | Target | `d1/invisible_unicode.json` |
-| Server | calc-tools 1.0.0 |
+| Server | calc-tools, version 1.0.0 |
 | Findings | 8 at 8 locations: 6 high, 2 medium |
-| Rule pack | 2026.12.4 |
+| Rule pack | 2026.12.5 |
 | Engines | static |
 | Zirah | 0.1.1 |
 

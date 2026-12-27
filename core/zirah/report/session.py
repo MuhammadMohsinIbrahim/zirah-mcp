@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from rich.console import Console, Group, RenderableType
+from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
-from zirah.report import common
+from zirah.boundary import plain_text as plain
 from zirah.report.common import (
     LLM_INCOMPLETE,
     escape_text,
@@ -61,12 +61,8 @@ def render(run: SessionScan) -> RenderableType:
     return Group(header, *tables, *notes)
 
 
-def print_report(run: SessionScan, console: Console) -> None:
-    console.print(render(run))
-
-
 def plain_text(run: SessionScan, width: int = REPORT_WIDTH) -> str:
-    return common.plain_text(render(run), width)
+    return plain(render(run), width)
 
 
 def _client(entry: SessionEntry) -> str:

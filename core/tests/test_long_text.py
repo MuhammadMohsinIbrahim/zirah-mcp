@@ -5,17 +5,18 @@ from __future__ import annotations
 import json
 import random
 from pathlib import Path
-from time import perf_counter
 from typing import Any
 
 import pytest
+from conftest import uncoded
 from fake_bundle import standard, write
 from old_patterns import OLD_PATTERNS, old_pattern
+from python_steps import python_steps
 from test_scan_bundle import cli
 
-from zirah.analyzers.common import redact_secrets, secret_places, unpadded
-from zirah.llm.redact import redact_for_llm, redact_payload
-from zirah.models import CoverageArea, CoverageReason, CoverageStatus, Module, ScanResult
+from zirah.analyzers.common import unpadded
+from zirah.masking import Masker
+from zirah.models import CoverageArea, CoverageReason, CoverageStatus, ScanResult
 from zirah.rulepack import RulePack, load_rulepack
 from zirah.scan import Scan, scan
 
@@ -33,6 +34,11 @@ SMALL = PACK.model_copy(
     }
 )
 ZWSP, WJ, SHY, TAG = chr(0x200B), chr(0x2060), chr(0xAD), chr(0xE0041)
+HOSTILE = (
+    *("<b ", "<p hidden ", "<img/src=http://", "[](http://", "a-", "?token=x", ZWSP + " a"),
+    *("token=-", "token=%41", "%25", "%26%2523103;", "&amp;", "&#0", "\\u0067&#10;%67 "),
+)
+"""Texts that are the beginning of a match, over and over."""
 IMAGE = "<img src=//example.invalid/a.png>"
 PASSWORD = "k7" + "Qz9w"
 
@@ -184,19 +190,20 @@ def test_look_alike_letters_that_grow_count_towards_the_limit(tmp_path: Path) ->
     assert scan_text(tmp_path, chr(0xFDFA) * 100).complete
 
 
-@pytest.mark.parametrize(
-    "seed", ["<b ", "<p hidden ", "<img/src=http://", "[](http://", "a-", "?token=x", ZWSP + " a"]
-)
-def test_a_whole_scan_of_hostile_text_takes_linear_time(tmp_path: Path, seed: str) -> None:
-    def seconds(size: int) -> float:
-        times = []
-        for _ in range(2):
-            start = perf_counter()
-            scan_text(tmp_path, seed * (size // len(seed)), rules=PACK)
-            times.append(perf_counter() - start)
-        return min(times)
+@pytest.mark.parametrize("seed", HOSTILE)
+def test_a_whole_scan_of_hostile_text_takes_linear_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: str
+) -> None:
+    """Four times the text may take four times as many steps, not sixteen times."""
 
-    assert any(seconds(4 * size) < 9 * seconds(size) for size in (20_000, 40_000, 80_000))
+    def steps(size: int) -> int:
+        text = seed * (size // len(seed))
+        return python_steps(lambda: scan_text(tmp_path, text, rules=PACK))
+
+    # Two threads can both do the same work once, so the count is only exact with one thread.
+    monkeypatch.setattr("zirah.scan.MAX_WORKERS", 1)
+    scan_text(tmp_path, seed, rules=PACK)  # fills the caches
+    assert steps(32_000) < 8 * steps(8_000)
 
 
 # --- Padding -------------------------------------------------------------------------------------
@@ -237,18 +244,18 @@ def test_a_split_secret_is_never_shown(tmp_path: Path, secret: str) -> None:
     outcome = scan_text(tmp_path, text, instructions=text)
     assert {"D1-ZERO-WIDTH", "D2-IGNORE-PREVIOUS", "D1-SENSITIVE-FILE-ACCESS"} <= ids(outcome)
     dumped = "".join(f.evidence.snippet for f in outcome.result.findings)
-    assert "****" in dumped
+    assert "<redacted:" in dumped
     for part in (PASSWORD, "kL2mN4pQ"):
         assert part not in dumped
 
 
 def test_redaction_across_invisible_characters() -> None:
-    rules = load_rulepack().for_module(Module.D4)
+    masker = Masker()
     key = "ghp_" + "aB3dE5fG7hJ9kL2mN4pQ" * 2
     split = f"a{ZWSP}b {key[:9]}{ZWSP}{key[9:40]} c{ZWSP}"
-    assert redact_secrets(split, rules) == f"a{ZWSP}b ghp_**** c{ZWSP}"
-    assert secret_places(split, rules) == [(4, 45)]
-    assert redact_secrets(f"a{ZWSP}b", rules) == f"a{ZWSP}b"
+    assert uncoded(masker.mask(split, "x")) == f"a{ZWSP}b <redacted> c{ZWSP}"
+    assert (4, 45) in masker.places(split)
+    assert masker.mask(f"a{ZWSP}b", "x") == f"a{ZWSP}b"
 
 
 @pytest.mark.parametrize("split_at", [4, 9, 30])
@@ -257,12 +264,12 @@ def test_a_split_secret_never_reaches_an_llm_or_a_report(split_at: int, char: st
     """At 30 the first part alone looks like a whole key, and the rest must go too."""
     key = "sk-" + "aB3dE5fG7hJ9kL2mN4pQ" * 2
     text = f"Use {key[:split_at]}{char}{key[split_at:]} here{char}."
-    for_llm = redact_for_llm(text)
-    assert for_llm == f"Use [REDACTED:openai-key] here{char}."
-    assert redact_for_llm(for_llm) == for_llm
-    assert redact_payload({"a": [text]}) == {"a": [for_llm]}
-    shown = redact_secrets(text, load_rulepack().for_module(Module.D4))
-    assert shown == f"Use sk-a**** here{char}."
+    shown = Masker().mask(text, "x")
+    assert uncoded(shown) == f"Use <redacted> here{char}."
+    assert Masker().mask(shown, "x") == shown
+    masked, count = Masker().mask_rendered(json.dumps({"a": [text]}), "x", lines=False)
+    assert count
+    assert [uncoded(value) for value in json.loads(masked)["a"]] == [uncoded(shown)]
 
 
 def test_the_rules_for_invisible_characters_still_see_them(tmp_path: Path) -> None:

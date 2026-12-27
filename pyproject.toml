@@ -52,7 +52,10 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 testpaths = ["core/tests"]
-addopts = "-ra --strict-markers --cov=zirah --cov-report=term-missing"
+markers = [
+    "speed: measures time with a clock, runs once a day and not on pull requests",
+]
+addopts = "-ra --strict-markers -m 'not speed' --cov=zirah --cov-report=term-missing"
 
 [tool.coverage.report]
 fail_under = 95

@@ -146,14 +146,14 @@ def test_secrets_never_reach_the_output(tmp_path: Path) -> None:
     home, project, _ = build_home(tmp_path, "linux")
     result = discover(home=home, cwd=project, platform="linux", env={})
     buffer = Console(record=True, width=200)
-    report.print_report(result, buffer)
+    buffer.print(report.render(result))
     outputs = [buffer.export_text(), report.render_json(result), repr(result)]
     for output in outputs:
         for secret in SECRETS:
             assert squashed(secret) not in squashed(output)
     data = json.loads(report.render_json(result))
     notes = next(s for s in data["servers"] if s["name"] == "notes")
-    assert notes["args"][-1].endswith("****")
+    assert notes["args"][-1].startswith("<redacted:")
     assert "env" not in notes
     db = next(s for s in data["servers"] if s["name"] == "db")
     assert re.fullmatch(r"https?://[^/ ]+ path#[0-9a-f]{6}", db["url"])
@@ -183,7 +183,7 @@ def test_approved_list(tmp_path: Path) -> None:
     assert result.approved_list == str(approved)
     assert any("ignored entry" in w for w in result.warnings)
     buffer = Console(record=True, width=200)
-    report.print_report(result, buffer)
+    buffer.print(report.render(result))
     text = buffer.export_text()
     assert "not on the approved list" in text
     assert "NO" in text
@@ -237,7 +237,7 @@ def test_names_cannot_inject_markup(tmp_path: Path) -> None:
         json.dumps({"mcpServers": {"[red]x[/]\u001b[2J": {"command": "a"}}}), encoding="utf-8"
     )
     buffer = Console(record=True, width=200)
-    report.print_report(discover(home=home, platform="linux", env={}), buffer)
+    buffer.print(report.render(discover(home=home, platform="linux", env={})))
     text = buffer.export_text()
     assert "[red]x[/]\\u001b[2J" in text
 
@@ -401,7 +401,7 @@ def test_claude_data_folder_from_the_environment(tmp_path: Path, platform: Platf
 
 def shown(discovery: Discovery) -> str:
     console = Console(width=100, record=True)
-    report.print_report(discovery, console)
+    console.print(report.render(discovery))
     return flat(console.export_text())
 
 
