@@ -25,7 +25,8 @@ from __future__ import annotations
 
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Final
 
 from zirah import __version__
@@ -60,6 +61,9 @@ DISCOVER_TIMEOUT_S: Final = 10.0
 """Longest wait for the ``server/discover`` probe before falling back to ``initialize``."""
 TOTAL_TIMEOUT_S: Final = 120.0
 """Longest time for the whole manifest extraction, server start-up included."""
+LOCAL_START_S: Final = 90.0
+"""Longest wait for the first answer of a server that Zirah starts itself. ``npx`` and ``uvx`` can
+download packages first. It must leave time to read the lists before ``TOTAL_TIMEOUT_S``."""
 MAX_MESSAGE_BYTES: Final = 8 * 1024 * 1024
 """Largest single JSON-RPC message accepted from a server."""
 MAX_ITEMS: Final = 2000
@@ -123,20 +127,40 @@ def fetch_manifest(
     *,
     request_timeout: float = REQUEST_TIMEOUT_S,
     total_timeout: float = TOTAL_TIMEOUT_S,
+    start: LocalStart | None = None,
 ) -> dict[str, Any]:
     """Negotiate, list everything and return the data in the static-manifest layout
-    (``serverInfo``, ``instructions``, ``tools``, ``prompts``, ``resources``)."""
-    session = _Session(transport, request_timeout, Deadline(total_timeout, transport.source))
+    (``serverInfo``, ``instructions``, ``tools``, ``prompts``, ``resources``).
+
+    ``start`` gives a server that was just started more time for its first answer."""
+    session = _Session(transport, request_timeout, Deadline(total_timeout, transport.source), start)
     session.negotiate()
     return session.manifest_data()
 
 
+@dataclass(frozen=True, slots=True)
+class LocalStart:
+    """How long a server that was just started may take, and what to do while it is quiet."""
+
+    seconds: float
+    still_waiting: Callable[[], None]
+
+
 class _Session:
-    def __init__(self, transport: Transport, request_timeout: float, deadline: Deadline) -> None:
+    def __init__(
+        self,
+        transport: Transport,
+        request_timeout: float,
+        deadline: Deadline,
+        start: LocalStart | None = None,
+    ) -> None:
         self.transport = transport
         self.source = transport.source
         self.request_timeout = request_timeout
         self.deadline = deadline
+        self.start = start
+        self.answered = False
+        self.asked_again = False
         self.version: str | None = None
         self.modern = False
         self.capabilities: dict[str, Any] = {}
@@ -189,15 +213,32 @@ class _Session:
 
     def _initialize(self) -> None:
         version = HANDSHAKE_VERSIONS[-1]
+        limit = self.request_timeout
+        if self.start is not None and not self.answered:
+            self.start.still_waiting()
+            limit = max(self.start.seconds - DISCOVER_TIMEOUT_S, 0)
         for attempt in range(2):
             params = {"protocolVersion": version, "capabilities": {}, "clientInfo": CLIENT_INFO}
             try:
-                result = self._call("initialize", params, {}, self.request_timeout)
+                result = self._call("initialize", params, {}, limit)
                 break
+            except _RequestTimeoutError:
+                if self.start is None or self.answered:
+                    raise
+                raise LoaderError(
+                    f"{self.source}: the server did not answer within {self.start.seconds:g} s"
+                ) from None
             except RpcError as exc:
                 if exc.code != UNSUPPORTED_PROTOCOL_VERSION:
                     raise
                 supported = _supported(exc.data)
+                if not self.asked_again and set(supported) & set(MODERN_VERSIONS):
+                    # It was too slow for the first question. The specification says to try
+                    # again with a version from this list:
+                    # https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning
+                    self.asked_again = True
+                    self.negotiate()
+                    return
                 mutual = [v for v in HANDSHAKE_VERSIONS if v in supported]
                 if not mutual or attempt == 1:
                     raise self._unsupported(supported) from None
@@ -215,6 +256,11 @@ class _Session:
 
     def _unsupported(self, versions: list[Any]) -> LoaderError:
         shown = ", ".join(_short(v) for v in versions) or "none"
+        if known := [v for v in SUPPORTED_VERSIONS if v in versions]:
+            return LoaderError(
+                f"{self.source}: could not agree on an MCP protocol version, although the server "
+                f"names {', '.join(known)}, which Zirah supports"
+            )
         return LoaderError(
             f"{self.source}: unsupported MCP protocol version ({shown}); Zirah supports "
             f"{', '.join(SUPPORTED_VERSIONS)}"
@@ -291,6 +337,7 @@ class _Session:
             raise _RequestTimeoutError(
                 f"{self.source}: no response to {method} within {limit:g} s"
             ) from None
+        self.answered = True
         if "error" in response:
             error = _dict(response.get("error"))
             raise RpcError(

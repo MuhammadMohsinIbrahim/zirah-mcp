@@ -22,12 +22,15 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any, Final
 
+from zirah import boundary
 from zirah.loaders.base import Loaded, LoaderError
 from zirah.loaders.mcp_client import (
+    LOCAL_START_S,
     MAX_MESSAGE_BYTES,
     METHOD_NOT_FOUND,
     REQUEST_TIMEOUT_S,
     TOTAL_TIMEOUT_S,
+    LocalStart,
     Transport,
     fetch_manifest,
 )
@@ -58,20 +61,32 @@ def load_stdio(
     env: Mapping[str, str] | None = None,
     request_timeout: float = REQUEST_TIMEOUT_S,
     total_timeout: float = TOTAL_TIMEOUT_S,
+    start_timeout: float = LOCAL_START_S,
+    label: str | None = None,
 ) -> Loaded:
     """Start ``command args``, read its manifest over stdio and stop it again.
 
     ``env`` adds to (and overrides) the inherited environment. It is never recorded in the
-    target: environment variables often hold secrets.
+    target: environment variables often hold secrets. ``start_timeout`` is the longest wait for
+    the first answer. If that takes long, a line on stderr says so and names ``label``.
     """
     if not allow_exec:
         raise LoaderError(
             f"refusing to run {command!r}: {EXEC_WARNING} Pass --allow-exec to run it anyway."
         )
+
+    def still_waiting() -> None:
+        server = f"the server {label}" if label else "the server"
+        text = f"Waiting for {server} to start (up to {start_timeout:g} s)."
+        boundary.say(boundary.message(text))
+
     transport = StdioTransport(command, args, env=env)
     try:
         data = fetch_manifest(
-            transport, request_timeout=request_timeout, total_timeout=total_timeout
+            transport,
+            request_timeout=request_timeout,
+            total_timeout=total_timeout,
+            start=LocalStart(start_timeout, still_waiting),
         )
     finally:
         transport.close()

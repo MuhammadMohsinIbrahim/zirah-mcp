@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -13,6 +14,8 @@ from zirah.loaders.mcp_client import (
     METHOD_HEADER,
     PROTOCOL_VERSION_HEADER,
     PROTOCOL_VERSION_META,
+    LocalStart,
+    Transport,
     fetch_manifest,
 )
 
@@ -136,7 +139,7 @@ def test_initialize_rejected_twice_fails_clearly() -> None:
             return error(-32601)
         return error(-32022, {"supported": ["2024-11-05"]})
 
-    with pytest.raises(LoaderError, match=r"unsupported MCP protocol version \(2024-11-05\)"):
+    with pytest.raises(LoaderError, match=r"could not agree .* the server names 2024-11-05, "):
         fetch_manifest(Scripted(handle))
 
 
@@ -187,3 +190,113 @@ def test_only_advertised_lists_are_requested_and_server_info_is_sanitized() -> N
         )
 
     assert fetch_manifest(Scripted(handle)) == {"serverInfo": {"name": "x"}}
+
+
+# --- Servers that start slowly -------------------------------------------------------------------
+
+
+def slow_at_first(refused: dict[str, Any], *, wakes_up: bool = True) -> Script:
+    """A new server that is too slow for the first question and answers ``initialize`` with
+    ``refused``."""
+    asked = []
+
+    def handle(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        asked.append(method)
+        if method == "server/discover" and (len(asked) == 1 or not wakes_up):
+            raise TimeoutError
+        return refused if method == "initialize" else modern(method, params)
+
+    return handle
+
+
+def test_a_slow_new_server_is_asked_again() -> None:
+    transport = Scripted(slow_at_first(error(-32022, {"supported": [MODERN]})))
+    assert fetch_manifest(transport)["serverInfo"]["name"] == "modern"
+    methods = [method for method, _, _ in transport.sent]
+    assert methods == ["server/discover", "initialize", "server/discover", "prompts/list"]
+
+
+def test_a_server_is_asked_again_only_once() -> None:
+    refused = error(-32022, {"supported": [MODERN]})
+    transport = Scripted(slow_at_first(refused, wakes_up=False))
+    with pytest.raises(LoaderError, match=f"could not agree .* names {MODERN}, which Zirah"):
+        fetch_manifest(transport)
+    assert [method for method, _, _ in transport.sent] == ["server/discover", "initialize"] * 2
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [error(-32022, {"supported": ["1999-01-01"]}), error(-32022), error(-32603)],
+    ids=["unknown-version", "no-list", "other-error"],
+)
+def test_a_server_that_names_no_known_version_is_not_asked_again(refused: dict[str, Any]) -> None:
+    transport = Scripted(slow_at_first(refused))
+    with pytest.raises(LoaderError):
+        fetch_manifest(transport)
+    assert [method for method, _, _ in transport.sent] == ["server/discover", "initialize"]
+
+
+def test_a_known_version_is_never_called_unsupported() -> None:
+    accepted = ok({"protocolVersion": MODERN, "capabilities": {}})  # not a version of initialize
+    with pytest.raises(LoaderError) as info:
+        fetch_manifest(Scripted(slow_at_first(accepted)))
+    assert "unsupported" not in str(info.value)
+    assert f"the server names {MODERN}, which Zirah supports" in str(info.value)
+
+
+class Clocked(Transport):
+    """Answers with ``script`` and notes how long each request may take."""
+
+    source = "clocked"
+
+    def __init__(self, script: Script) -> None:
+        self.script = script
+        self.waits: list[tuple[str, float]] = []
+
+    def request(
+        self, message: dict[str, Any], *, timeout: float, headers: Mapping[str, str]
+    ) -> dict[str, Any]:
+        self.waits.append((message["method"], round(timeout)))
+        return self.script(message["method"], message["params"])
+
+    def notify(self, message: dict[str, Any], *, headers: Mapping[str, str]) -> None:
+        """Nothing to note."""
+
+    def close(self) -> None:
+        """Nothing to close."""
+
+
+def silent(method: str, params: dict[str, Any]) -> dict[str, Any]:
+    raise TimeoutError
+
+
+def test_a_server_that_was_just_started_gets_more_time() -> None:
+    lines: list[str] = []
+    transport = Clocked(silent)
+    with pytest.raises(LoaderError, match="clocked: the server did not answer within 90 s"):
+        fetch_manifest(transport, start=LocalStart(90, lambda: lines.append("waiting")))
+    assert transport.waits == [("server/discover", 10), ("initialize", 80)]
+    assert lines == ["waiting"]
+
+
+def test_a_remote_server_gets_no_extra_time() -> None:
+    transport = Clocked(silent)
+    with pytest.raises(LoaderError, match="no response to initialize within 30 s"):
+        fetch_manifest(transport)
+    assert transport.waits == [("server/discover", 10), ("initialize", 30)]
+
+
+def test_the_extra_time_ends_with_the_first_answer() -> None:
+    lines: list[str] = []
+    transport = Clocked(legacy())
+    fetch_manifest(transport, start=LocalStart(90, lambda: lines.append("waiting")))
+    assert transport.waits == [("server/discover", 10), ("initialize", 30), ("tools/list", 30)]
+    assert lines == []
+
+    def quiet_after_discover(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if method == "server/discover":
+            return error(-32601)
+        raise TimeoutError
+
+    with pytest.raises(LoaderError, match="no response to initialize within 30 s"):
+        fetch_manifest(Clocked(quiet_after_discover), start=LocalStart(90, lambda: None))

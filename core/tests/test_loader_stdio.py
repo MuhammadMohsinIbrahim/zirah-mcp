@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import sys
 import time
@@ -26,6 +27,7 @@ def load(
     *flags: str,
     request_timeout: float = mcp_client.REQUEST_TIMEOUT_S,
     total_timeout: float = mcp_client.TOTAL_TIMEOUT_S,
+    start_timeout: float = mcp_client.LOCAL_START_S,
 ) -> tuple[str, ...]:
     loaded = load_stdio(
         PYTHON,
@@ -33,6 +35,7 @@ def load(
         allow_exec=True,
         request_timeout=request_timeout,
         total_timeout=total_timeout,
+        start_timeout=start_timeout,
     )
     return tuple(tool.name for tool in loaded.manifest.tools)
 
@@ -89,8 +92,8 @@ def test_the_whole_process_tree_is_gone_afterwards(tmp_path: Path) -> None:
 def test_a_hanging_server_is_killed_after_the_timeout(tmp_path: Path, fast_probe: None) -> None:
     pidfile = tmp_path / "pids"
     start = time.monotonic()
-    with pytest.raises(LoaderError, match=r"no response to initialize within 0\.5 s"):
-        load("--hang", "--child", str(pidfile), request_timeout=0.5)
+    with pytest.raises(LoaderError, match=r"the server did not answer within 0\.8 s"):
+        load("--hang", "--child", str(pidfile), start_timeout=0.8)
     assert time.monotonic() - start < 10
     server_pid, child_pid = map(int, pidfile.read_text(encoding="utf-8").split())
     assert wait_dead(server_pid)
@@ -100,6 +103,48 @@ def test_a_hanging_server_is_killed_after_the_timeout(tmp_path: Path, fast_probe
 def test_total_timeout(fast_probe: None) -> None:
     with pytest.raises(LoaderError, match=r"gave up after 0\.6 s in total"):
         load("--hang", total_timeout=0.6)
+
+
+# --- Slow start ------------------------------------------------------------------------------
+
+WAITING = "Waiting for the server to start (up to 90 s)."
+
+
+@pytest.fixture
+def short_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Less than ``--start-after 2``, but enough for a server that is awake."""
+    monkeypatch.setattr(mcp_client, "DISCOVER_TIMEOUT_S", 1)
+
+
+@pytest.mark.parametrize("era", ["modern", "legacy"])
+def test_a_server_that_starts_slowly_is_read(
+    era: str, short_probe: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert load("--era", era, "--start-after", "2") == ("add", "tool_1", "tool_2")
+    output = capsys.readouterr()
+    assert output.err.splitlines() == [WAITING]
+    assert output.out == ""
+
+
+def test_a_server_that_starts_quickly_needs_no_waiting_line(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp_client, "DISCOVER_TIMEOUT_S", 60)  # also on a busy computer
+    load()
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("output_format", ["json", "sarif", "markdown"])
+def test_the_waiting_line_stays_out_of_the_report(output_format: str, short_probe: None) -> None:
+    options = ["scan", PYTHON, "--allow-exec", "--format", output_format]
+    run = CliRunner().invoke(app, [*options, "--", SERVER, "--start-after", "2"])
+    assert run.exit_code == EXIT_FINDINGS
+    assert WAITING in run.stderr
+    assert "Waiting" not in run.stdout
+    if output_format == "markdown":
+        assert run.stdout.startswith("## Zirah scan")
+    else:
+        assert isinstance(json.loads(run.stdout), dict)
 
 
 # --- Protocol --------------------------------------------------------------------------------
