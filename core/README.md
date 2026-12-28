@@ -3,7 +3,7 @@
 **Find tool poisoning, prompt injection, tool shadowing and leaked secrets in MCP servers before your agent trusts them. Offline, no account, every finding explained.**
 
 Zirah reads an MCP server's manifest (its tools, prompts, resources and instructions), runs
-detection rules over every string the model will see, and gives the server an explainable
+detection rules over the text in it, and gives the server an explainable
 trust score from 0 to 100. Each finding carries the exact location (a JSON pointer), the
 evidence, an [OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/) mapping and a fix.
 It works fully offline; an LLM judge is optional.
@@ -47,7 +47,7 @@ malicious one gets grade F with 12 findings, the benign one 100/100.
 | D1 Tool poisoning | Invisible Unicode, ANSI escapes, homoglyphs, hidden instructions, credential-file requests, covert forwarding, HTML/markdown smuggling, text aimed at the scanner | MCP03 |
 | D2 Prompt injection | Instruction overrides, forged delimiters, jailbreaks, system-prompt extraction, exfiltration, markdown image beacons, scanner evasion in prompts, resources and instructions | MCP06 |
 | D3 Tool shadowing | Tools claiming priority over, overriding or ordering around other tools | MCP03 |
-| D4 Secrets | API keys, tokens, private keys, JWTs, credentials in URLs (always redacted) | MCP01 |
+| D4 Secrets | API keys, tokens, private keys, JWTs, credentials in URLs | MCP01 |
 | D14 Shadow MCP | Configured servers in Claude Desktop, Claude Code, Cursor, VS Code and Windsurf, checked against an approved list | MCP09 |
 
 Rules are YAML, so they can be read, reviewed and extended. The optional LLM judge

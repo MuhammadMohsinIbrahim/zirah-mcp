@@ -1,39 +1,31 @@
 # Zirah — Project Spec (v2)
 
-> Renamed from "MCP Sentinel" (already used by 5+ GitHub repos and by Microsoft Sentinel's MCP server). Zirah (زرہ) means armor. The PyPI distribution is `zirah-mcp` (free on PyPI, checked Oct 2026); the import package and the command stay `zirah`. 0.1.0 shipped on PyPI on 2026-10-02.
+> Zirah (زرہ) means armor. The PyPI distribution is `zirah-mcp` (free on PyPI, checked Oct 2026); the import package and the command stay `zirah`. 0.1.0 shipped on PyPI on 2026-10-02.
 >
 > **v2 changes:** applies the architecture review (Sept 2026): loaders and execution modes per release, two verification levels, attestation trust model, registry abuse policy, `trust_score` replaces the risk score, multi-target `ScanSession`, and a six-release roadmap. Build progress is tracked in `docs/PLAN.md`.
 
-**One line:** An open-source, offline-first trust layer for the AI agent supply chain. It scans MCP servers, Agent Skills and A2A agent cards with static, semantic *and dynamic (sandbox detonation)* analysis. It turns each result into a **signed attestation** published to a public registry that tracks every version over time.
+**Today:** an open-source, offline-first scanner for MCP servers with static rules and an optional LLM judge.
+
+**Goal:** a trust layer for the AI agent supply chain. It will also scan Agent Skills and A2A agent cards, add dynamic analysis in a sandbox, and publish signed results to a public registry that keeps every version. This document describes the goal. The [roadmap](#6-roadmap) says what comes when.
 
 ---
 
-## 1. Does this already exist? (Landscape, Sept 2026)
+## 1. Other tools
 
-Yes, parts of it do. The space is crowded, so we cannot win with "another scanner". Here is what is out there:
+Several good MCP scanners, gateways and benchmarks exist. The [README](README.md#how-zirah-compares) compares Zirah with three scanners, based on their own documentation. Zirah aims to add what a manifest scanner alone cannot give: evidence that others can check, a history of versions, and a view of all servers in one config.
 
-| Tool | What it does | Weakness we exploit |
-|---|---|---|
-| **Snyk Agent Scan** (ex-Invariant mcp-scan) | Auto-discovers IDE configs, scans MCP + skills, toxic-flow detection | Needs a Snyk account; **sends data to Snyk's cloud API**; detection logic is closed |
-| **Cisco mcp-scanner** | YARA, LLM judge, Cisco API, behavioral *code* analysis, package/binary checks | Complex setup; no public registry; no version history; static only (no detonation) |
-| **mcptrustchecker / AgentSeal / Glama scores** | Public trust scores per server | Static/deterministic scoring (as far as their public pages show); a single score, no drift timeline, no verifiable evidence |
-| **Pipelock, Lasso, Docker MCP Gateway, Runlayer** | Runtime gateway/firewall | Runtime only; nothing checks a server *before* install |
-| **MCP-SandboxScan (research), HoneyMCP, canary-mcp** | WASM sandbox / honeypot tools | Research prototypes or single-purpose tools, not part of a pipeline |
-| **MCPSecBench, MCP-SafetyBench** | Academic benchmarks | Benchmarks only; no product publishes precision/recall against them |
+## 2. Goals (the 6 pillars)
 
-**Gaps named by industry reviews (PipeLab "State of MCP Security 2026"):**
-cross-session drift/rug-pull detection, behavioral baselining, A2A security, context-oversharing metrics, a standard audit/finding schema, and supply-chain provenance (SBOM, hash-pinning).
+Only parts of pillar 1 and pillar 5 are built today. The rest is planned, see the [roadmap](#6-roadmap).
 
-## 2. How we're different (the 6 pillars)
+1. **Static, semantic and dynamic analysis in one open pipeline.** Static rules and an optional LLM judge exist since v0.1. The dynamic part (v0.4) runs a server in a locked container, plants canary secrets, fuzzes its tools from their JSON schemas and watches for egress, file changes and canary leaks.
+2. **Evidence with the score:** every registry scan produces a signed attestation (Ed25519, later Sigstore/in-toto). Static findings can be reproduced; LLM and dynamic findings are evidence-attested (see 4.4). The registry is an append-only, hash-chained log.
+3. **Version timeline and rug-pull detection:** the registry stores a manifest hash for every version and compares tool descriptions across versions, so it can name the version where a server changed.
+4. **Composition analysis (attack graph):** scan a user's whole agent config and build a graph of data flows across servers. It looks for "lethal trifecta" paths (private data + untrusted input + exfil channel).
+5. **Offline-first, provider-agnostic:** works with no account and no cloud. The LLM judge can run on Ollama (local), OpenAI or Anthropic, or not at all (`--llm none`).
+6. **Published detection metrics:** a `bench/` harness reports precision and recall against public benchmarks and our own labelled corpus.
 
-1. **Hybrid analysis in one open pipeline:** static + LLM-semantic + **dynamic detonation**. We run the server in a locked container, plant canary secrets, fuzz its tools from their JSON schemas and watch for egress, file changes and canary leaks. Competitors do one or two of these, not all three.
-2. **Verifiable evidence, not just a score:** every registry scan produces a signed attestation (Ed25519 → later Sigstore/in-toto). Static findings are reproducible bit-for-bit; LLM and dynamic findings are evidence-attested (see §4.4). The registry is an append-only, hash-chained transparency log.
-3. **Version timeline and rug-pull detection:** the registry stores a manifest hash for every version and diffs tool descriptions across versions. A server that turns malicious in v1.0.16 (like postmark-mcp) gets flagged at the exact version.
-4. **Composition analysis (attack graph):** we scan a user's *whole* agent config and build a graph of data flows across servers. It finds "lethal trifecta" paths (private data + untrusted input + exfil channel) and renders them visually.
-5. **Offline-first, provider-agnostic:** works with no account and no cloud. The LLM judge can run on Ollama (local), OpenAI or Anthropic, or not at all (`--llm none`). The opposite of Snyk's approach.
-6. **Published detection metrics:** a `bench/` harness reports precision/recall against public benchmarks plus our own labelled corpus, and CI publishes a badge. Almost no tool does this, and it's the thing that earns credibility on GitHub.
-
-Beyond MCP: **Agent Skills** (SKILL.md bundles) and **A2A Agent Cards** use the same engine. A2A coverage is nearly empty in the market.
+Beyond MCP: **Agent Skills** (SKILL.md bundles) and **A2A Agent Cards** will use the same engine.
 
 ## 3. Detection modules (14, mapped to OWASP MCP Top 10)
 
@@ -93,7 +85,7 @@ zirah/                      (monorepo)
 ├── web/                     v0.3 basic registry pages; v0.5 attack-graph view (React Flow)
 ├── action/                  v0.2: GitHub Action: scan on PR, upload SARIF to code scanning
 ├── bench/                   v0.5: corpus (malicious/benign fixtures) + eval harness
-├── docs/                    PLAN.md (build plan, not published); mkdocs site in v0.6 (excludes PLAN.md)
+├── docs/                    PLAN.md (build plan); mkdocs site in v0.6 (excludes PLAN.md)
 ├── DISPUTES.md              v0.3: how maintainers claim listings and respond to findings
 └── docker-compose.yml       postgres, redis, api, worker, web
 ```
@@ -196,7 +188,7 @@ The old prototype is **not ported**. Rules and prompts are written fresh from th
 |---|---|
 | Next.js design (navy/white, IBM Plex, no gradients) | Keep the design system; build pages fresh for the new API |
 | Rate limiting on public endpoints | **Was missing in the prototype (security gap).** Built into the API from day 1 (slowapi) |
-| NestJS auth layer | **Dropped** (see §4) |
+| NestJS auth layer | **Dropped** (see section 4) |
 
 ## 6. Roadmap
 
