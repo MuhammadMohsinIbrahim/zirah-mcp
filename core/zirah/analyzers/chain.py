@@ -117,6 +117,68 @@ def _tool_name_pattern(name: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])", re.IGNORECASE)
 
 
+def _ascii_lower(text: str) -> str | None:
+    """``text`` in lower case, or ``None`` when it is not plain ASCII."""
+    return text.lower() if text.isascii() else None
+
+
+def _is_missing(name: str, lowered: str | None) -> bool:
+    """Whether a text surely does not name ``name``, so that no pattern is needed.
+
+    ``lowered`` is the text from :func:`_ascii_lower`. Only plain ASCII can be compared this
+    way. A pattern that ignores case also takes U+017F for "s" and U+0131 for "i".
+    """
+    return lowered is not None and name.isascii() and name.lower() not in lowered
+
+
+class _Names:
+    """The names of the tools and parameters of one manifest, ready to search for.
+
+    Each pattern is built at most once, and each schema is read at most once. This object lives
+    only as long as the scan.
+    """
+
+    def __init__(self, manifest: Manifest, catalog: Catalog) -> None:
+        self._manifest = manifest
+        self._catalog = catalog
+        self._tool_patterns: dict[str, re.Pattern[str]] = {}
+        self._parameter_patterns: dict[str, re.Pattern[str]] = {}
+        self._parameters: dict[int, tuple[str, ...]] = {}
+        self._free_text: dict[int, bool] = {}
+
+    def tool(self, index: int) -> Tool:
+        return self._manifest.tools[index]
+
+    def accepts_free_text(self, index: int) -> bool:
+        if index not in self._free_text:
+            self._free_text[index] = accepts_free_text(self.tool(index).input_schema)
+        return self._free_text[index]
+
+    def parameters_in(self, text: str, index: int) -> Iterator[str]:
+        """The parameters of tool ``index`` that ``text`` names."""
+        if index not in self._parameters:
+            self._parameters[index] = tuple(parameter_names(self.tool(index).input_schema))
+        lowered = _ascii_lower(text)
+        for name in self._parameters[index]:
+            if _is_missing(name, lowered):
+                continue
+            if name not in self._parameter_patterns:
+                self._parameter_patterns[name] = _name_pattern(name, self._catalog)
+            if self._parameter_patterns[name].search(text):
+                yield name
+
+    def other_tools_in(self, text: str, index: int | None) -> Iterator[str]:
+        """The tools that ``text`` names, without tool ``index``."""
+        lowered = _ascii_lower(text)
+        for position, tool in enumerate(self._manifest.tools):
+            if position == index or _is_missing(tool.name, lowered):
+                continue
+            if tool.name not in self._tool_patterns:
+                self._tool_patterns[tool.name] = _tool_name_pattern(tool.name)
+            if self._tool_patterns[tool.name].search(text):
+                yield tool.name
+
+
 def evidence_chains(
     rules: Sequence[Rule],
     pack: RulePack,
@@ -135,25 +197,24 @@ def evidence_chains(
         rule.id: [(a, catalog.asset_pattern(a.id)) for a in catalog.assets if a.id in rule.patterns]
         for rule in rules
     }
+    names = _Names(manifest, catalog)
     findings: list[Finding] = []
     for field in fields:
         for rule in rules:
             if field.surface not in rule.surfaces:
                 continue
-            finding = _chain_finding(
-                rule, assets[rule.id], catalog, field, manifest, engine, masker
-            )
+            finding = _chain_finding(rule, assets[rule.id], catalog, field, names, engine, masker)
             if finding is not None:
                 findings.append(finding)
     return findings
 
 
-def _tool_for(field: TextField, manifest: Manifest) -> tuple[Tool | None, str]:
-    """The tool a field belongs to and the field's pointer inside that tool."""
+def _tool_for(field: TextField) -> tuple[int | None, str]:
+    """The index of the tool a field belongs to and the field's pointer inside that tool."""
     match = _TOOL_FIELD.match(field.location)
     if match is None:
         return None, field.location
-    return manifest.tools[int(match.group(1))], match.group(2)
+    return int(match.group(1)), match.group(2)
 
 
 def _chain_finding(
@@ -161,7 +222,7 @@ def _chain_finding(
     assets: Sequence[tuple[Asset, re.Pattern[str]]],
     catalog: Catalog,
     field: TextField,
-    manifest: Manifest,
+    names: _Names,
     engine: Engine,
     masker: Masker,
 ) -> Finding | None:
@@ -176,14 +237,14 @@ def _chain_finding(
     # The highest base level wins; on a tie, the first asset in catalog order.
     asset, match = min(found, key=lambda pair: -pair[0].level.rank)
 
-    tool, inner = _tool_for(field, manifest)
+    tool, inner = _tool_for(field)
     directive, call_tied = _directives(catalog, norm.text, inner, tool)
-    sink = list(_mention_sinks(catalog, norm.text, tool, manifest))
+    sink = list(_mention_sinks(catalog, norm.text, tool, names))
     if directive:
         own = _PARAMETER_TEXT.match(inner) if tool is not None else None
         if own is not None:
             sink.append(f"parameter '{_unescape(own.group(1))}' (source is in its schema)")
-        if call_tied and tool is not None and accepts_free_text(tool.input_schema):
+        if call_tied and tool is not None and names.accepts_free_text(tool):
             sink.append(CALL_SINK)
     sink = [masker.mask(name, f"{field.location}/sink") for name in dict.fromkeys(sink)]
 
@@ -208,7 +269,7 @@ def _chain_finding(
 
 
 def _directives(
-    catalog: Catalog, text: str, inner: str, tool: Tool | None
+    catalog: Catalog, text: str, inner: str, tool: int | None
 ) -> tuple[list[str], bool]:
     """The directive markers in ``text``, and whether one ties the request to calling the
     tool."""
@@ -225,16 +286,12 @@ def _directives(
     return names, call_tied
 
 
-def _mention_sinks(
-    catalog: Catalog, text: str, tool: Tool | None, manifest: Manifest
-) -> Iterator[str]:
+def _mention_sinks(catalog: Catalog, text: str, tool: int | None, names: _Names) -> Iterator[str]:
     """Sinks the text names: parameters of the same tool, outbound hosts, other tools."""
     if tool is not None:
-        for name in parameter_names(tool.input_schema):
-            if _name_pattern(name, catalog).search(text):
-                yield f"parameter '{name}'"
+        for name in names.parameters_in(text, tool):
+            yield f"parameter '{name}'"
     for url in catalog.url_pattern.finditer(text):
         yield f"host {url.group(1)}"
-    for other in manifest.tools:
-        if other is not tool and _tool_name_pattern(other.name).search(text):
-            yield f"tool '{other.name}'"
+    for name in names.other_tools_in(text, tool):
+        yield f"tool '{name}'"
