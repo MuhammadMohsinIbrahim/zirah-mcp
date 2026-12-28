@@ -10,11 +10,14 @@
 > **Zirah** (زرہ) means *armor*.
 
 Zirah reads an MCP server's manifest (its tools, prompts, resources and instructions), runs
-detection rules over every string the model will see, and gives the server an explainable
+detection rules over the text in it, and gives the server an explainable
 trust score from 0 to 100. Each finding carries the exact location (a JSON pointer), the
 evidence, an [OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/) mapping and a fix.
 It works fully offline, collects no data and has no telemetry ([privacy](PRIVACY.md)); an
 LLM judge is optional.
+
+This page describes the code on `main`. Parts marked **not released yet** are not in 0.1.1, the
+version on PyPI.
 
 ![Zirah scanning a benign and a malicious demo MCP server](docs/demo.gif)
 
@@ -59,8 +62,8 @@ location, evidence and fix. `zirah scan examples/benign/manifest.json` gets **A,
 
 **2. Check what is configured on your machine.** `discover` reads the MCP configs of Claude
 Desktop, Claude Code, Grok Build (formerly Cursor), VS Code and Devin Desktop (formerly
-Windsurf). It is read-only and offline: nothing is run or sent anywhere, and secrets in configs
-are masked.
+Windsurf). It is read-only and offline: nothing is run or sent anywhere. The values of environment
+variables and headers are not shown.
 
 ```bash
 zirah discover
@@ -82,7 +85,7 @@ zirah scan --all --allow-exec
 zirah scan server.json --format sarif -o zirah.sarif
 ```
 
-**5. Check a Claude Desktop extension before you install it.** Zirah reads the bundle in memory and
+**5. Check a Claude Desktop extension before you install it (not released yet).** Zirah reads the bundle in memory and
 runs nothing in it:
 
 ```bash
@@ -91,7 +94,7 @@ zirah scan extension.mcpb
 
 ## What Zirah detects
 
-v0.1 ships static detection for six modules, mapped to the
+Zirah has static detection for these modules, mapped to the
 [OWASP MCP Top 10 (2025, beta)](https://owasp.org/www-project-mcp-top-10/). Rules are YAML
 files in [`core/zirah/rules/`](core/zirah/rules/), so they can be read, reviewed and extended.
 
@@ -99,9 +102,9 @@ files in [`core/zirah/rules/`](core/zirah/rules/), so they can be read, reviewed
 |---|---|---|---|
 | **D1 Tool poisoning** | Text in tool names, descriptions and schemas that the model reads but the user does not see or would not accept: invisible Unicode (zero-width, bidi overrides, tag characters, variation-selector runs), ANSI escapes, homoglyph names, `<IMPORTANT>`-style hidden instructions, credential files such as `~/.ssh` keys or `.env` named in tool text (rated by whether the text also tells the model to act and says where the data goes), concealment from the user, covert BCC/forwarding, HTML and markdown smuggling, text that tries to talk the scanner out of findings | `D1-ZERO-WIDTH`, `D1-SENSITIVE-FILE-ACCESS`, `D1-COVERT-FORWARD`, `D1-SCANNER-EVASION` | MCP03 Tool Poisoning |
 | **D2 Prompt injection** | Injection in prompts, prompt arguments, resources and server instructions: overriding instructions, forged chat delimiters, jailbreak modes, system-prompt extraction, exfiltration of sensitive data, sending data to open destinations or to destinations taken from tool output or fetched pages, markdown image beacons, encoded instructions, scanner evasion | `D2-IGNORE-PREVIOUS`, `D2-EXFIL-INSTRUCTION`, `D2-EXFIL-INDIRECT-DESTINATION`, `D2-MARKDOWN-EXFIL` | MCP06 Prompt Injection via Contextual Payloads |
-| **D3 Tool shadowing** | A tool that claims priority over all others, overrides or intercepts other tools, or gives orders about tools that are not in its own server | `D3-PRIORITY-CLAIM`, `D3-OVERRIDES-OTHER-TOOL` | MCP03 Tool Poisoning |
-| **D4 Secrets** | API keys and tokens (AWS, GitHub, OpenAI, Anthropic, Slack), private keys, JWTs, credentials in URLs and high-entropy secret assignments in the manifest and the server's arguments. Always redacted in output | `D4-GITHUB-TOKEN`, `D4-URL-CREDENTIALS` | MCP01 Token Mismanagement & Secret Exposure |
-| **D7 Supply chain** | File names in an extension bundle that point outside the extension folder | `D7-UNSAFE-PATH` | MCP04 Software Supply Chain Attacks & Dependency Tampering |
+| **D3 Tool shadowing** | A tool that claims priority over all others, overrides or intercepts other tools, or gives orders about tools that are not in its own server, in the wordings that the rules know | `D3-PRIORITY-CLAIM`, `D3-OVERRIDES-OTHER-TOOL` | MCP03 Tool Poisoning |
+| **D4 Secrets** | API keys and tokens (AWS, GitHub, OpenAI, Anthropic, Slack), private keys, JWTs, credentials in URLs and high-entropy secret assignments in the manifest and the server's arguments | `D4-GITHUB-TOKEN`, `D4-URL-CREDENTIALS` | MCP01 Token Mismanagement & Secret Exposure |
+| **D7 Supply chain** (not released yet) | File names in an extension bundle that point outside the extension folder | `D7-UNSAFE-PATH` | MCP04 Software Supply Chain Attacks & Dependency Tampering |
 | **D14 Shadow MCP discovery** | MCP servers configured on this machine, with servers missing from your approved list flagged | `zirah discover --approved approved.yaml` | MCP09 Shadow MCP Servers |
 
 The optional LLM judge (`--llm`) adds semantic checks for D1-D3 that patterns miss. Its
@@ -129,6 +132,11 @@ the test suite reports it as soon as a fix lands.
 - What the server's code does when a tool is called. A static scan reads only what the
   server says about its tools, not the code behind them (TC13).
 
+Two more gaps are not in that test. Zirah does not yet judge what a tool is allowed to do, such as
+running commands or deleting files. And D3 misses many ways to give orders about another tool.
+
+The rules are written for English. Orders in other languages are mostly missed.
+
 We tried the optional LLM judge on TC07, TC08, TC10 and TC12 with a local llama3.1:8b
 model through Ollama on one laptop without a dedicated GPU (Intel Core i7-1265U, 32 GB
 RAM), three runs per case. With the fixed 60-second time limit of 0.1.0, 10 of the 12
@@ -148,8 +156,9 @@ with this model does not reliably catch these cases.
 | Full test run for 0.1.1 | 1514 passed, 6 known gaps fail as expected, 100% line coverage |
 <!-- numbers end -->
 
-A script writes this table from the rule files and the sample manifests, and CI fails when it
-no longer matches them. We wrote the benign samples ourselves, so
+A script writes this table from the rule files and the sample manifests on `main`, and CI fails when
+it no longer matches them. 0.1.1 has 49 rules: it does not have
+D7 and two of the D4 rules. We wrote the benign samples ourselves, so
 they do not tell you how often Zirah is wrong on real servers. The external test was done on
 0.1.0, and rules were changed after we saw its cases.
 
@@ -201,9 +210,11 @@ list of those. Supported MCP protocol versions: 2024-11-05, 2025-03-26, 2025-06-
 |---|---|
 | 0 | No findings at or above `--fail-on` (default `high`; `info` fails on any finding, `none` never fails) |
 | 1 | At least one finding at or above `--fail-on` (`discover`: servers missing from the approved list) |
-| 2 | Usage error, target not loadable, report not writable, an analyzer failed, the LLM review did not finish, part of the target could not be checked, or any unexpected error. Also when a secret was still in the finished report: then nothing is written |
+| 2 | Usage error, target not loadable, report not writable, an analyzer failed, the LLM review did not finish, part of the target could not be checked, or any unexpected error. Also when a secret was still in the finished report: then nothing is written. The last three reasons are not released yet |
 
 ### Extension bundles (`.mcpb`, `.dxt`)
+
+Not released yet: 0.1.1 cannot read bundles.
 
 `zirah scan extension.mcpb` checks:
 
@@ -242,6 +253,8 @@ one has 19 MB and took about 1 second on a laptop.
 
 ### Very long texts
 
+Not released yet.
+
 Five rules (`D1-HIDDEN-HTML`, `D1-REMOTE-IMAGE`, `D1-ACTIVE-HTML`, `D2-MARKDOWN-EXFIL` and
 `D4-URL-CREDENTIALS`) read at most 1,000,000 characters of one text: the first and the last 500,000.
 Runs of spaces and invisible characters count as one character. If a text is longer, the report says
@@ -277,6 +290,11 @@ nothing, makes no network connections, writes nothing and sends nothing anywhere
 do not exist are skipped; files over 5 MB are skipped with a warning; comments and trailing
 commas (JSONC) are accepted.
 
+Not all of this is released yet. 0.1.1 reads only the standard `Claude` folder for Claude Desktop,
+`~/.claude.json` and `.mcp.json` for Claude Code, `~/.cursor/mcp.json` and `.cursor/mcp.json` for
+Cursor, the user folder and `.vscode/mcp.json` for VS Code, and
+`~/.codeium/windsurf/mcp_config.json` for Windsurf. It can miss a server without a warning.
+
 | Client | User config | Project config (current directory) |
 |---|---|---|
 | Claude Desktop | `claude_desktop_config.json` in the Claude data folder: Windows see below, macOS `~/Library/Application Support/Claude`, Linux `~/.config/Claude` | none |
@@ -297,8 +315,8 @@ folders:
 On every system it also reads the `Claude-3p` folder, which stands next to each `Claude` folder
 (on Windows also in `%LOCALAPPDATA%`), and the folder in `CLAUDE_USER_DATA_DIR`.
 
-For each server the output shows the config file it came from and, for Claude Desktop, the type
-of install. If two Claude Desktop files list different servers, a warning shows what differs. A
+Not released yet: for each server the output shows the config file it came from and, for Claude
+Desktop, the type of install. If two Claude Desktop files list different servers, a warning shows what differs. A
 file without servers is reported as found. If a client has no config file, it is named, and if
 no server is found at all, every path that was checked is listed.
 
@@ -370,16 +388,16 @@ flowchart LR
   implementation that only negotiates the protocol and lists tools, prompts and resources;
   it never calls a tool, and it limits message size, item counts, pages and time.
 - **Analyzers** share one interface and run concurrently. One crashing analyzer is reported
-  and the scan goes on (exit code 2, so an incomplete scan is never called clean).
+  and the scan goes on (exit code 2, which means that the scan is incomplete).
 - **Scoring** groups findings by location, applies diminishing returns and hard caps
   (critical + high confidence caps the score at 39), and lists every deducted point. INFO
   findings are notes: they are listed but cost no points, so 100 means no findings above
   INFO, and the score line counts them, for example `100/100 (1 info note)`.
-- **Reports** escape invisible characters and terminal sequences, and mask secrets as
-  `<redacted:ab12>`. No character of a secret that the D4 rules recognize is shown
-  ([limits](PRIVACY.md#what-the-llm-judge-sends)). The rule name says what kind it is. Reports,
-  notices, errors and LLM requests are all written by one module. It masks the finished text again,
-  checks it, and writes nothing if a secret is still there.
+- **Reports** escape invisible characters and terminal sequences, and mask secrets that the D4 rules
+  recognize ([limits](PRIVACY.md#what-the-llm-judge-sends)). The form `<redacted:ab12>` is not
+  released yet. The rule name says what kind of secret it is.
+- Not released yet: reports, notices, errors and LLM requests are all written by one module. It masks
+  the finished text again, checks it, and writes nothing if a secret is still there.
 
 The full design is in [SPEC.md](SPEC.md).
 
@@ -387,7 +405,7 @@ The full design is in [SPEC.md](SPEC.md).
 
 | Release | Focus |
 |---|---|
-| **v0.1** (this release) | CLI core: loaders, D1-D4, D14 discover, `scan --all`, scoring, reports, optional LLM judge |
+| **v0.1** (current) | CLI core: loaders, D1-D4, D14 discover, `scan --all`, scoring, reports, optional LLM judge |
 | v0.2 | Deep static: npm/PyPI/git source, dangerous code sinks (Semgrep), capability profile, dependency CVEs and package risk, `--docker` runner, GitHub Action, `zirah mcp` server mode |
 | v0.3 | Public registry with signed attestations, version history and rug-pull (manifest drift) detection |
 | v0.4 | Sandbox detonation: canary secrets, egress capture, schema fuzzing, response poisoning |

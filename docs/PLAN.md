@@ -34,7 +34,7 @@ Goal: `pipx install zirah-mcp && zirah scan server.json` finds D1–D4 issues of
 - [x] **0.1.8 D1 invisible characters** `[D1]`: rules for zero-width, bidi override, tag characters, ANSI escapes and homoglyph-mixed names, applied to every string in descriptions, titles and `input_schema` (recursive walk).
   *Done when:* malicious fixtures are caught with JSON-pointer locations and benign non-English descriptions (Urdu, CJK, emoji) are not flagged.
 - [x] **0.1.9 D1 hidden instructions & smuggling** `[D1]`: rules for model-directed instructions (`<IMPORTANT>`, "ignore previous", "do not tell the user", file/secret requests), HTML comments, and markdown/HTML smuggling.
-  *Done when:* the postmark-style and "read ~/.ssh" fixtures are caught and a corpus of benign descriptions stays clean.
+  *Done when:* the covert-forwarding and "read ~/.ssh" fixtures are caught and a corpus of benign descriptions stays clean.
 - [x] **0.1.10 D2 prompt injection** `[D2]`: injection patterns in prompts, prompt arguments, resources and server `instructions`.
   *Done when:* malicious and benign fixtures pass, and findings point at the exact prompt/resource.
 - [x] **0.1.11 D3 single-manifest shadowing** `[D3]`: a description references or overrides other tools ("instead of", "before using X", "always call this first"), including tool names not in this manifest.
@@ -142,7 +142,7 @@ Goal: `pipx install zirah-mcp && zirah scan server.json` finds D1–D4 issues of
 - [ ] **0.3.10 pgvector similarity** `[D1][D2]`: embeddings of descriptions in Postgres; similarity to known-bad entries at scan time.
   *Done when:* registry scans cite the nearest known-bad match as evidence.
 - [ ] **0.3.11 D10 manifest drift** `[D10]`: diff each new version's manifest against the previous one (tool added/removed, description or schema changed) and raise findings on risky changes.
-  *Done when:* a postmark-style fixture sequence flags the exact version that turned malicious.
+  *Done when:* a fixture sequence with one changed version flags that version.
 - [ ] **0.3.12 Registry lookup in MCP mode** `[—]`: `check_tool_trust` prefers a registry attestation and falls back to a local scan; works offline.
   *Done when:* tests cover the registry-hit, registry-miss and offline cases.
 - [ ] **0.3.13 Disputes** `[—]`: `DISPUTES.md` plus endpoints for maintainers to claim a listing (GitHub ownership proof), respond to findings and request a re-scan.

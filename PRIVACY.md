@@ -3,6 +3,9 @@
 Zirah is a command-line tool that runs on your machine. It collects no data about you or your
 use of it.
 
+This page describes the code on `main`. Parts marked **not released yet** are not in 0.1.1, the
+version on PyPI.
+
 ## What Zirah does not do
 
 - **No telemetry, analytics or crash reporting.** Zirah never phones home.
@@ -19,7 +22,7 @@ prints a notice on stderr that names the destination, what is sent and what sele
 | What you run | What is contacted | What is sent |
 |---|---|---|
 | `zirah scan server.json` | Nothing | Nothing. A static manifest is read from disk. |
-| `zirah scan extension.mcpb` (or `.dxt`) | Nothing | Nothing. The bundle is read in memory. It is not unpacked to disk, and nothing in it is run. |
+| `zirah scan extension.mcpb` (or `.dxt`), not released yet | Nothing | Nothing. The bundle is read in memory. It is not unpacked to disk, and nothing in it is run. |
 | `zirah scan --allow-exec <command>` | Nothing directly | Nothing. The command runs on your machine; whatever that server itself does is up to the server (see the `--allow-exec` warning). |
 | `zirah scan https://…` | The URL you give | Standard MCP requests to list tools, prompts and resources, with a `zirah/<version>` User-Agent. No credentials are sent, except a user name and password that you put in the URL yourself. |
 | `zirah discover` | Nothing | Nothing. It only reads local config files; see [What `zirah discover` reads](README.md#what-zirah-discover-reads). |
@@ -40,11 +43,12 @@ instructions) so it can classify them. It does not send the server's command lin
 arguments, environment, headers or your configs. For an extension bundle it does not send the
 bundled files, the commands and settings in `manifest.json`, or the translations.
 
-**Secrets matched by zirah's D4 rules are masked before anything is sent.** Each one is replaced
-with a short code, for example `<redacted:ab12>`. Nothing of the secret is kept, no prefix and no
-length. The code comes from the hash of the manifest and the place in it, not from the secret.
+**Secrets that match the D4 rules are masked before anything is sent.** On `main` each one becomes a
+short code such as `<redacted:ab12>` (not released yet). 0.1.1 writes `[REDACTED:<type>]`. Nothing of
+the secret is kept, no prefix and no length. The code comes from the hash of the manifest and the
+place in it, not from the secret.
 
-The finished request is masked and then checked once more. If a secret is still in it, or if
+On `main` the finished request is masked and then checked once more (not released yet). If a secret is still in it, or if
 masking fails for any reason, nothing is sent.
 
 **Only secrets that match the D4 rules are masked.** They cover known key and token formats
@@ -56,8 +60,8 @@ secret written that way is not masked either. The same limits apply to reports. 
 `--llm none` (the default) or a local Ollama model for manifests you would not share with a cloud
 provider.
 
-Passwords and other values without a format of their own are masked like this, whether or not they
-are reported:
+On `main` (not released yet), passwords and other values without a format of their own are masked
+like this, whether or not they are reported:
 
 - In a URL that is written correctly, the whole password is masked. So is the whole value of a query
   parameter with a name such as `token`, `key` or `password`.
