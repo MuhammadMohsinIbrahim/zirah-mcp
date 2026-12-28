@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from zirah.analyzers.common import TextField, redact_secrets
+from zirah.analyzers.common import TextField
 from zirah.loaders.bundle import Bundle, BundleFile
+from zirah.masking import may_cut
 from zirah.models import (
     Coverage,
     CoverageArea,
@@ -17,7 +18,6 @@ from zirah.models import (
     CoverageReason,
     CoverageStatus,
 )
-from zirah.rulepack import Rule
 
 MAX_EXAMPLES = 5
 """File names listed per gap. The number of files is always given."""
@@ -70,14 +70,10 @@ MAX_PLACE_CHARS = 200
 """A place in the manifest can hold a name of any length, so examples are cut."""
 
 
-def long_texts(fields: Sequence[TextField], secret_rules: Sequence[Rule]) -> list[BundleFile]:
+def long_texts(fields: Sequence[TextField]) -> list[BundleFile]:
     """The texts that some rules read only in part, as things that were skipped."""
     return [
-        BundleFile(
-            _cut(redact_secrets(field.location, secret_rules)),
-            reason=CoverageReason.SIZE_LIMIT,
-            detail=LONG_TEXTS,
-        )
+        BundleFile(_cut(field.location), reason=CoverageReason.SIZE_LIMIT, detail=LONG_TEXTS)
         for field in fields
     ]
 
@@ -88,7 +84,9 @@ def manifest_coverage(skipped: Sequence[BundleFile]) -> tuple[Coverage, ...]:
 
 
 def _cut(place: str) -> str:
-    return place if len(place) <= MAX_PLACE_CHARS else place[: MAX_PLACE_CHARS - 1] + "…"
+    if len(place) <= MAX_PLACE_CHARS or not may_cut(place):
+        return place
+    return place[: MAX_PLACE_CHARS - 1] + "…"
 
 
 def _gap(reason: CoverageReason, detail: str) -> CoverageGap:

@@ -48,6 +48,8 @@ WHERE = "remove the entry, or add an example in core/tests/rule_examples.py"
 
 def place(rule: Rule, text: str) -> Manifest:
     """``text`` where ``rule`` looks: a tool description, or a prompt description."""
+    if "secret_in_name" in rule.patterns:
+        return Manifest(tools=(Tool(name=text),))
     if Surface.TOOLS in rule.surfaces:
         return Manifest(tools=(Tool(name="demo", description=text),))
     return Manifest(prompts=(Prompt(name="demo", description=text),))

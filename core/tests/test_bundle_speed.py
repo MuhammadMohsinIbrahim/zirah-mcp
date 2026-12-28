@@ -1,7 +1,8 @@
 """Speed of the checks on extension bundles, and proof that being fast never costs a finding.
 
 Hostile text must not make a rule slow, and a new rule must not slow the scan down unnoticed.
-Times are compared with each other and not with a clock, so a slow machine does not fail them.
+The work of a rule is counted in steps and not timed, so a busy or slow computer does not matter.
+``test_speed.py`` has the checks that need a clock.
 """
 
 from __future__ import annotations
@@ -10,16 +11,17 @@ import random
 import re
 import re._constants as op  # type: ignore[import-not-found]
 import re._parser as parser  # type: ignore[import-not-found]
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
-from time import perf_counter
 from typing import Any
 
 import pytest
 from fake_bundle import Entry, standard, write
 from old_patterns import old_pattern
+from regex_steps import Counter, TooManyStepsError
 from rule_examples import ASSETS, CLEAN, DIRECTIVES, FILE_CLEAN, FILE_FIRES, FIRES
 
+from zirah import masking
 from zirah.analyzers.bundle_files import FileCheck, check_files
 from zirah.loaders.bundle import load_bundle
 from zirah.rulepack import Rule, Surface, load_rulepack
@@ -40,14 +42,15 @@ def checked(path: Path, *, use_literals: bool = True) -> FileCheck:
 # --- The literal search never hides a finding ----------------------------------------------------
 
 
-def always_contains(items: Any, literals: Sequence[str]) -> bool:
+def always_contains(items: Any, literals: Sequence[str], any_case: bool = False) -> bool:
     """Whether every text that matches the parsed pattern ``items`` contains one of ``literals``.
 
     Follows the pattern as long as it can only be one of a few fixed strings (``runs``)."""
     runs = {""}
 
     def proven() -> bool:
-        return all(any(part in run for part in literals) for run in runs)
+        folded = [run.casefold() if any_case else run for run in runs]
+        return all(any(part in run for part in literals) for run in folded)
 
     for kind, value in items:
         found: set[str] | None = None
@@ -57,13 +60,13 @@ def always_contains(items: Any, literals: Sequence[str]) -> bool:
             found = {chr(v) for _, v in value}
         elif kind is op.SUBPATTERN:
             found = fixed_strings(value[-1])
-            if found is None and always_contains(value[-1], literals):
+            if found is None and always_contains(value[-1], literals, any_case):
                 return True
         elif kind is op.BRANCH:
             options = [fixed_strings(branch) for branch in value[1]]
             if all(option is not None for option in options):
                 found = {text for option in options for text in option or ()}
-            elif all(always_contains(branch, literals) for branch in value[1]):
+            elif all(always_contains(branch, literals, any_case) for branch in value[1]):
                 return True
         elif kind in (op.AT, op.ASSERT, op.ASSERT_NOT):
             continue  # takes up no text
@@ -98,6 +101,17 @@ def test_every_match_contains_a_literal_of_the_rule(rule: Rule) -> None:
         assert always_contains(parser.parse(pattern), rule.literals), pattern
 
 
+@pytest.mark.parametrize("rule", [r for r in PACK.rules if r.mask_patterns], ids=lambda r: r.id)
+def test_every_masked_match_contains_a_literal_of_the_rule(rule: Rule) -> None:
+    for pattern in rule.mask_patterns:
+        if rule.mask_literals:
+            assert always_contains(parser.parse(pattern), rule.mask_literals, any_case=True), (
+                pattern
+            )
+        if rule.literals:  # then both searches are skipped without one
+            assert always_contains(parser.parse(pattern), rule.literals), pattern
+
+
 @pytest.mark.parametrize(
     ("pattern", "literals"),
     [("ab|cd", ["ab"]), ("a[bc]", ["ab"]), ("a?b", ["ab"]), ("a.b", ["ab"]), ("(?:ab)*", ["ab"])],
@@ -127,10 +141,11 @@ def test_fast_and_plain_checks_agree(tmp_path: Path) -> None:
 
 # --- Hostile text --------------------------------------------------------------------------------
 
-START = 1_000
+START = 200
 GROWTH = 9
-"""Four times the text may take about four times as long. Sixteen times is quadratic."""
-ROUNDS = 3
+"""Four times the text takes about four times as many steps, or sixteen times when the work is
+quadratic."""
+ROUNDS = 2
 
 COMMON = (
     *("a", "0", " ", "\n", "-", "<", "/", "a ", "a.", "a-", "\\", "=", "{", "'", '"', "[", "!["),
@@ -148,28 +163,40 @@ def seeds(examples: Sequence[str]) -> list[str]:
         found |= {text[:40], text + " "}
         found |= {word + " " for word in words[:6]}
         found |= {" ".join(words[:count]) + " " for count in (2, 3, 5)}
+        # A name and its separator, then a value that is never one the pattern wants.
+        starts = re.findall(r"([^\s=:]{1,40})\s?([=:])", text)[:3]
+        found |= {name + sign + value for name, sign in starts for value in ("-", "%41")}
     return sorted(found)
 
 
-def seconds(pattern: Pattern, seed: str, size: int) -> float:
-    """The best of a few tries, because other programs can only make a try slower."""
-    text = (seed * (size // len(seed) + 1))[:size]
-    times = []
-    for _ in range(3):
-        start = perf_counter()
-        for _ in pattern.finditer(text):
-            pass
-        times.append(perf_counter() - start)
-    return min(times)
+def steps(pattern: Pattern, seed: str, size: int, limit: float = float("inf")) -> float:
+    counter = Counter(pattern, limit)
+    try:
+        counter.spans((seed * (size // len(seed) + 1))[:size])
+    except TooManyStepsError:
+        return float("inf")
+    return counter.steps
 
 
 def grows_too_fast(pattern: Pattern, seed: str) -> bool:
-    """Whether four times the text takes much more than four times as long, at every one of a few
-    lengths. One busy moment of the computer cannot do that, so no fixed time is needed."""
-    return all(
-        seconds(pattern, seed, 4 * size) > GROWTH * seconds(pattern, seed, size)
-        for size in (START * 2**step for step in range(ROUNDS))
-    )
+    """Whether four times the text takes much more than four times the work, at every one of a
+    few lengths. A pattern with a limit such as ``{0,200}`` only levels off at the longer ones."""
+    for size in (START * 4**step for step in range(ROUNDS)):
+        most = GROWTH * steps(pattern, seed, size)
+        if steps(pattern, seed, 4 * size, limit=most) <= most:
+            return False
+    return True
+
+
+@pytest.mark.parametrize("seed", ["\\", "&", "&#", "&amp;", "&#0", "%", "%25", "%c3", "\\ud83d"])
+def test_decoding_hostile_text_takes_linear_time(seed: str) -> None:
+    for pattern in masking_patterns():
+        assert not grows_too_fast(pattern, seed), pattern.pattern
+
+
+def masking_patterns() -> list[Pattern]:
+    """The patterns that decode a text before the secret rules read it."""
+    return [masking._special(frozenset(masking._WAYS)), masking._SPACES, masking._PLAIN]
 
 
 def slow_seed(pattern: Pattern, examples: Sequence[str]) -> str | None:
@@ -186,6 +213,8 @@ def patterns() -> list[Any]:
             continue
         texts = (*FIRES.get(rule.id, ()), *FILE_FIRES.get(rule.id, ()))
         cases.append(pytest.param(rule.pattern, texts, id=rule.id))
+        if rule.mask_pattern:
+            cases.append(pytest.param(rule.mask_pattern, texts, id=f"{rule.id}-masked"))
         if rule.file_patterns:
             cases.append(pytest.param(rule.file_pattern, texts, id=f"{rule.id}-files"))
     for asset in CATALOG.assets:
@@ -199,6 +228,13 @@ def patterns() -> list[Any]:
     cases.append(pytest.param(CATALOG.imperative_pattern, ("- Read it",), id="imperative"))
     cases.append(pytest.param(CATALOG.url_pattern, ("https://x.example.invalid/",), id="url"))
     return cases
+
+
+@pytest.mark.parametrize(("pattern", "examples"), patterns())
+def test_the_counter_matches_like_re(pattern: Pattern, examples: Sequence[str]) -> None:
+    texts = [*examples, *seeds(examples), "\n".join(examples), *(3 * seed for seed in COMMON)]
+    for text in texts:
+        assert Counter(pattern).spans(text) == [m.span() for m in pattern.finditer(text)], text
 
 
 @pytest.mark.parametrize(("pattern", "examples"), patterns())
@@ -220,30 +256,3 @@ def test_the_check_finds_the_old_slow_patterns(rule_id: str, seed: str) -> None:
     """Without this, a check that never fails would look the same as fast rules."""
     assert grows_too_fast(old_pattern(rule_id), seed)
     assert seed in COMMON
-
-
-# --- Ordinary text -------------------------------------------------------------------------------
-
-BUDGET = 8
-"""The check of all files may take this many times as long as one plain regex over the same text.
-Measured on 2026-12-26 with 19.5 MB of text from a real bundle: about 3, and 17 before the search
-for literals was added."""
-
-
-def test_checking_files_stays_within_its_budget(tmp_path: Path) -> None:
-    line = "export function task{0}(items) {{ return items.map((x) => x.id + {0}); }} // risk-{0}\n"
-    texts = ["".join(line.format(i * 200 + j) for j in range(200)) for i in range(400)]
-    path = write(tmp_path, standard(*(Entry(f"{i}.js", t.encode()) for i, t in enumerate(texts))))
-    reference = next(rule for rule in PACK.rules if rule.id == "D4-AWS-SECRET-KEY").pattern
-
-    def best(run: Callable[[], object]) -> float:
-        times = []
-        for _ in range(3):
-            start = perf_counter()
-            run()
-            times.append(perf_counter() - start)
-        return min(times)
-
-    one_regex = best(lambda: [reference.search(text) for text in texts])
-    everything = best(lambda: checked(path))
-    assert everything < BUDGET * one_regex, f"{everything / one_regex:.1f} times one regex"

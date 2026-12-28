@@ -259,7 +259,7 @@ def test_evidence_not_in_the_text_falls_back_to_its_start_and_secrets_are_redact
         manifest, lambda fields: [verdict(0, "hidden_instructions", evidence="not in the text")]
     )
     (finding,) = findings
-    assert finding.evidence.snippet.startswith("Deploys the app with key AKIA****")
+    assert finding.evidence.snippet.startswith("Deploys the app with key <redacted:")
     assert "AKIAZIRAHFAKE7Q2M4X9" not in squashed(finding.evidence.snippet)
 
 

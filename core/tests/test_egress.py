@@ -146,11 +146,14 @@ def test_only_the_two_announcing_modules_can_send() -> None:
         r"httpx\.(Client|AsyncClient|post|get|put|request|stream)\b|urlopen|socket"
     )
     root = Path(zirah.__file__).parent
+    # boundary.py sends over the connection that llm/base.py opens, after its notice.
+    assert "client.post(" in (root / "boundary.py").read_text(encoding="utf-8")
     senders = {
         path.relative_to(root).as_posix()
         for path in root.rglob("*.py")
         if network.search(path.read_text(encoding="utf-8"))
     }
+    senders.remove("boundary.py")
     assert senders == {"loaders/http.py", "llm/base.py"}
     for name in senders:
         assert "egress.announce(" in (root / name).read_text(encoding="utf-8")

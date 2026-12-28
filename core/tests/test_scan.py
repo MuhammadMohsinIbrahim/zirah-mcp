@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -150,11 +151,11 @@ def _finding(module: Module) -> Finding:
 def test_a_crashing_analyzer_is_reported_and_the_scan_goes_on() -> None:
     outcome = run(MALICIOUS, analyzers=[Crashing, ToolPoisoning, WrongModule])
     assert not outcome.complete
-    assert [(f.analyzer, f.error.split(":")[0]) for f in outcome.failures] == [
+    assert [(f.analyzer, re.split(r":| at ", f.error)[0]) for f in outcome.failures] == [
         ("test-crashing", "RuntimeError"),
         ("test-wrong-module", "AnalyzerError"),
     ]
-    assert outcome.failures[0].error == "RuntimeError: boom"
+    assert "boom" not in outcome.failures[0].error  # it could quote the scanned text
     assert outcome.result.findings
     assert {f.module for f in outcome.result.findings} == {Module.D1}
 

@@ -2,21 +2,20 @@
 
 Snippets come from untrusted manifests: before display they are escaped so invisible
 characters, control codes and line breaks show up as visible ``\\uXXXX``-style escapes instead
-of acting on the terminal or the page. Secrets are already redacted by the analyzers.
+of acting on the terminal or the page. Secrets are masked when the result is built, and once more
+before a report is written (see :mod:`zirah.boundary`).
 """
 
 from __future__ import annotations
 
-import io
 import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from rich.console import Console, RenderableType
-
 from zirah.analyzers.bundle_files import ARCHIVE_PREFIX
-from zirah.analyzers.common import TARGET_PREFIX
+from zirah.analyzers.common import OUTPUT_PREFIX, TARGET_PREFIX
+from zirah.masking import PLACEHOLDER, may_cut
 from zirah.models import (
     CoverageGap,
     Finding,
@@ -104,10 +103,10 @@ def escape_text(text: str, limit: int | None = None) -> str:
     escape (``\\n``, ``\\u200b``, ``\\U000e0041``), so what is shown is what is there.
 
     With ``limit``, the result is at most that long and ends in ``…`` when cut; an escape is
-    never cut in half.
+    never cut in half. See :func:`zirah.masking.may_cut` for the one exception.
     """
     pieces = [_escape_char(char) for char in text]
-    if limit is None or sum(map(len, pieces)) <= limit:
+    if limit is None or sum(map(len, pieces)) <= limit or not may_cut(text):
         return "".join(pieces)
     kept: list[str] = []
     room = limit - 1
@@ -121,7 +120,9 @@ def escape_text(text: str, limit: int | None = None) -> str:
 
 def shorten(text: str, limit: int) -> str:
     """``text`` cut to at most ``limit`` characters, ending in ``…`` when cut."""
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+    if len(text) <= limit or not may_cut(text):
+        return text
+    return text[: limit - 1].rstrip() + "…"
 
 
 def display_snippet(finding: Finding, limit: int = SNIPPET_CHARS) -> str:
@@ -143,8 +144,10 @@ def _pointer_parts(pointer: str) -> list[str]:
     return [p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/")[1:]]
 
 
-def _name(value: str) -> str:
-    return '"' + escape_text(value, NAME_CHARS) + '"'
+def _name(kind: str, index: int, value: str) -> str:
+    """``tool "add"``, or ``tool[3] <redacted:ab12>`` when the name itself had a secret in it."""
+    shown = escape_text(value, NAME_CHARS)
+    return f"{kind}[{index}] {shown}" if PLACEHOLDER.search(value) else f'{kind} "{shown}"'
 
 
 def describe_location(location: str, manifest: Manifest) -> str:
@@ -158,6 +161,8 @@ def describe_location(location: str, manifest: Manifest) -> str:
     if location.startswith(TARGET_PREFIX):
         rest = location.removeprefix(TARGET_PREFIX)
         return {"/location": "target location", "/args": "target arguments"}.get(rest, location)
+    if location.startswith(OUTPUT_PREFIX):
+        return "finished output"
 
     parts = _pointer_parts(location)
     labels: list[str] = []
@@ -167,11 +172,11 @@ def describe_location(location: str, manifest: Manifest) -> str:
             index = int(parts[1])
             items: Sequence[object] = getattr(manifest, head)
             item = items[index]
-            labels.append(f"{head[:-1]} {_name(getattr(item, 'name', ''))}")
+            labels.append(_name(head[:-1], index, getattr(item, "name", "")))
             parts = parts[2:]
             if head == "prompts" and parts[:1] == ["arguments"]:
                 argument = manifest.prompts[index].arguments[int(parts[1])]
-                labels.append(f"argument {_name(argument.name)}")
+                labels.append(_name("argument", int(parts[1]), argument.name))
                 parts = parts[2:]
         elif head in ("instructions", "server_name", "server_version"):
             labels.append({"instructions": "server instructions"}.get(head, head.replace("_", " ")))
@@ -215,14 +220,6 @@ def group_by_location(findings: Sequence[Finding], score: Score) -> list[Locatio
         groups.append(LocationGroup(location, tuple(items), points))
     groups.sort(key=lambda g: (-g.severity.rank, -g.points, g.location))
     return groups
-
-
-def plain_text(content: RenderableType, width: int) -> str:
-    """``content`` as text without colors or trailing spaces, e.g. for ``--output report.txt``."""
-    buffer = io.StringIO()
-    console = Console(file=buffer, width=width, color_system=None, highlight=False)
-    console.print(content, crop=False)  # a long link may be wider than the report
-    return "".join(line.rstrip() + "\n" for line in buffer.getvalue().splitlines())
 
 
 def severity_counts(findings: Sequence[Finding]) -> list[tuple[Severity, int]]:

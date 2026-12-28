@@ -40,17 +40,31 @@ instructions) so it can classify them. It does not send the server's command lin
 arguments, environment, headers or your configs. For an extension bundle it does not send the
 bundled files, the commands and settings in `manifest.json`, or the translations.
 
-**Secrets matched by zirah's D4 rules are redacted before anything is sent.** Each one is
-replaced with `[REDACTED:<type>]`, for example `[REDACTED:github-token]`; nothing of it is
-kept, no prefix and no length. This happens in the one function every provider uses to send a
-request, and if redaction fails for any reason, nothing is sent.
+**Secrets matched by zirah's D4 rules are masked before anything is sent.** Each one is replaced
+with a short code, for example `<redacted:ab12>`. Nothing of the secret is kept, no prefix and no
+length. The code comes from the hash of the manifest and the place in it, not from the secret.
 
-**Only secrets that match the D4 rules are redacted.** They cover known key and token formats
+The finished request is masked and then checked once more. If a secret is still in it, or if
+masking fails for any reason, nothing is sent.
+
+**Only secrets that match the D4 rules are masked.** They cover known key and token formats
 (AWS, GitHub, OpenAI, Anthropic, Slack), private keys, JWTs, credentials in URLs and
-high-entropy values assigned to secret-named keys. A secret in any other format is not
-recognized and is sent as part of the manifest text, like everything else that is not
-redacted. Use `--llm none` (the default) or a local Ollama model for manifests you would not
-share with a cloud provider.
+values that follow a name such as `token` or `password`. A secret in any other format, or a
+random value without such a name, is not recognized. It is sent as part of the manifest text,
+like everything else that is not masked. Base64 and similar encodings are not decoded yet, so a
+secret written that way is not masked either. The same limits apply to reports. Use
+`--llm none` (the default) or a local Ollama model for manifests you would not share with a cloud
+provider.
+
+Passwords and other values without a format of their own are masked like this, whether or not they
+are reported:
+
+- In a URL that is written correctly, the whole password is masked. So is the whole value of a query
+  parameter with a name such as `token`, `key` or `password`.
+- After a name such as `password`, `token`, `secret` or `api_key` and a `:` or `=`, a value is
+  masked if it has 8 or more characters, with at least one letter and one digit. A value ends at a
+  space or a quote. Signs such as a comma or a full stop at its end do not count.
+  Shorter values, and values with only letters or only digits, are not masked.
 
 API keys for the providers are read only from the environment, sent only to the matching
 provider, and never logged or written to reports.
@@ -60,8 +74,12 @@ provider, and never logged or written to reports.
 - Zirah reads the files you scan, the MCP client configs listed in the README (for
   `discover` and `scan --all`), and your approved-servers list if you have one.
 - It writes only the report file you ask for with `-o`.
-- Values of environment variables and headers in your configs are never shown, and arguments
-  are redacted with the secret rules before they appear in any output.
+- Values of environment variables and headers in your configs are never shown. Arguments, server
+  names and the names of variables and headers are masked with the secret rules.
+- A server you scan gets only fixed protocol messages, the same ones for every server. They hold
+  nothing from your configs, your environment or another server. A local server that you start
+  with `--allow-exec` is a normal program on your machine. It gets the environment of your shell
+  and the variables its config sets, as it does when a client starts it.
 - The URL of a remote server is shown and saved as `scheme://host[:port]` and a short hash of
   its path and query, for example `https://mcp.example.com path#1f0c9a`. The path, the query
   and any user name or password never appear in reports, notices or error messages.

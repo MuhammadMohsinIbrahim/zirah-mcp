@@ -15,10 +15,3 @@ INVISIBLE = (
 """For use in a regex character class: control characters, what Unicode calls default ignorable,
 and the empty Braille pattern. Whitespace is not in here."""
 ANY_INVISIBLE = re.compile(f"[{INVISIBLE}]+")
-
-
-def visible_text(text: str) -> tuple[str, list[int]]:
-    """``text`` without invisible characters, and where each character of it was."""
-    hidden = {i for run in ANY_INVISIBLE.finditer(text) for i in range(*run.span())}
-    origin = [i for i in range(len(text)) if i not in hidden]
-    return "".join(text[i] for i in origin), origin

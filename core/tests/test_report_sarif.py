@@ -205,7 +205,7 @@ def test_failed_analyzers_become_notifications() -> None:
     (notification,) = invocation["toolExecutionNotifications"]
     assert notification["descriptor"]["id"] == "test-sarif-crashing"
     assert (
-        notification["message"]["text"] == "Analyzer test-sarif-crashing failed: RuntimeError: boom"
+        "Analyzer test-sarif-crashing failed: RuntimeError at " in notification["message"]["text"]
     )
 
 

@@ -6,22 +6,25 @@ Exit codes of ``zirah scan``:
 - 1: at least one finding at or above ``--fail-on``
 - 2: usage error, the target could not be loaded, the report could not be written, or an
   analyzer failed, or a limit or an unreadable file kept something from the checks (the scan is
-  incomplete, so it cannot be called clean)
+  incomplete, so it cannot be called clean). Also any unexpected error, and a report that still
+  had a secret in it after masking (nothing is written then).
+
+Everything is printed, saved and sent through :mod:`zirah.boundary`.
 """
 
 from __future__ import annotations
 
-import io
-import sys
+import threading
 from collections.abc import Callable
+from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Any, NoReturn
 
 import typer
-from rich.console import Console
+from typer.core import TyperGroup
 
-from zirah import __version__, egress
+from zirah import __version__, boundary, egress
 from zirah.discover import discover
 from zirah.llm import MAX_TIMEOUT_S, MIN_TIMEOUT_S, LlmClient, LlmError, resolve
 from zirah.loaders import LoaderError
@@ -38,14 +41,75 @@ from zirah.report.common import (
     llm_incomplete_text,
     score_text,
 )
-from zirah.scan import Scan, ScanError, scan, scan_all, target_kind
+from zirah.report.terminal import REPORT_WIDTH
+from zirah.scan import (
+    Scan,
+    ScanError,
+    SessionScan,
+    scan,
+    scan_all,
+    target_kind,
+    with_hidden_secret,
+)
 
 EXIT_CLEAN = 0
 EXIT_FINDINGS = 1
 EXIT_ERROR = 2
 
+
+USAGE_ERROR: type[Exception] = typer.BadParameter.__bases__[0]
+"""What typer raises for wrong arguments. Newer versions bring their own copy of click, so the
+class is not always the one in the ``click`` package."""
+
+
+class _SafeGroup(TyperGroup):
+    """Runs the commands. Any unexpected error ends with exit code 2 and one line that quotes
+    nothing, never with a traceback or with 1, which would mean "findings"."""
+
+    def make_context(
+        self, info_name: str | None, args: list[str], parent: Any = None, **extra: Any
+    ) -> Any:
+        boundary.prepare()
+        try:
+            return super().make_context(info_name, args, parent, **extra)
+        except USAGE_ERROR as exc:
+            raise _masked(exc) from None
+
+    def invoke(self, ctx: Any) -> Any:
+        threading.excepthook = _thread_crashed
+        try:
+            return super().invoke(ctx)
+        except USAGE_ERROR as exc:
+            raise _masked(exc) from None
+        except typer.Exit:
+            raise
+        except (KeyboardInterrupt, typer.Abort):
+            _say("error: stopped before the scan was finished")
+        except boundary.LeakError as exc:
+            _say(f"error: {exc}")
+        except Exception as exc:
+            boundary.crash(exc)
+        raise typer.Exit(EXIT_ERROR)
+
+
+def _masked(error: Any) -> Any:
+    """A usage error can quote what was typed, and that can be a token."""
+    error.message = boundary.masked(error.message)
+    return error
+
+
+def _thread_crashed(args: threading.ExceptHookArgs) -> None:
+    if args.exc_value is not None:
+        boundary.crash(args.exc_value)
+
+
+def _say(text: str, style: str | None = None) -> None:
+    boundary.say(boundary.message(text), style)
+
+
 app = typer.Typer(
     name="zirah",
+    cls=_SafeGroup,
     help="Offline-first security scanner for MCP servers.",
     no_args_is_help=True,
     add_completion=False,
@@ -78,7 +142,7 @@ class FailOn(StrEnum):
 
 def _version(value: bool) -> None:
     if value:
-        typer.echo(f"zirah {__version__}")
+        boundary.write(boundary.report(f"zirah {__version__}\n")[0])
         raise typer.Exit(EXIT_CLEAN)
 
 
@@ -175,49 +239,47 @@ def scan_command(
     2 usage, load or scan error. With --all, 2 also means a scan was incomplete or nothing
     could be scanned; a single server that cannot be reached is reported, not fatal.
     """
-    _safe_stdout()
     egress.reset()
-    stderr = Console(stderr=True, highlight=False, soft_wrap=True)
     if every == (target is not None):
         message = (
             "pass either a TARGET or --all, not both" if every else "missing TARGET (or --all)"
         )
-        stderr.print(f"error: {message}", markup=False)
+        _say(f"error: {message}")
         raise typer.Exit(EXIT_ERROR)
     try:
         client = resolve(llm, timeout=llm_timeout)
     except LlmError as exc:
-        stderr.print(f"error: {exc}", markup=False)
+        _say(f"error: {exc}")
         raise typer.Exit(EXIT_ERROR) from None
     if target is None:
-        _scan_every(output_format, output, fail_on, client, allow_exec, stderr)
+        _scan_every(output_format, output, fail_on, client, allow_exec)
     try:
         server_args = tuple(args or ())
         if allow_exec and target_kind(target, server_args) is TargetKind.STDIO:
-            stderr.print(f"Warning: {EXEC_WARNING}", style="bold red", markup=False)
+            _say(f"Warning: {EXEC_WARNING}", "bold red")
         outcome = scan(
             target, server_args, allow_exec=allow_exec, transport=transport.value, llm=client
         )
     except (LoaderError, ScanError, LlmError) as exc:
-        stderr.print(f"error: {exc}", markup=False)
+        _say(f"error: {exc}")
         raise typer.Exit(EXIT_ERROR) from None
 
+    safe, outcome = _finish(outcome, output_format, screen=output is None)
     if output is None:
-        _print(outcome, output_format)
+        boundary.write(safe)
     else:
-        _write_report(output, RENDERERS[output_format](outcome), stderr)
+        _save(output, safe)
         result = outcome.result
-        stderr.print(
+        _say(
             f"Grade {result.grade}, trust score {score_text(result)}, "
             f"{LLM_INCOMPLETE + ', ' if llm_incomplete_text(result) else ''}"
-            f"{len(result.findings)} findings. {output_format} report written to {output}",
-            markup=False,
+            f"{len(result.findings)} findings. {output_format} report written to {output}"
         )
 
     for failure in outcome.failures:
-        stderr.print(f"warning: analyzer {failure.analyzer} failed: {failure.error}", markup=False)
+        _say(f"warning: analyzer {failure.analyzer} failed: {failure.error}")
     if incomplete := coverage_incomplete_text(outcome.result):
-        stderr.print(f"warning: {incomplete}", markup=False)
+        _say(f"warning: {incomplete}")
     raise typer.Exit(exit_code(outcome, fail_on))
 
 
@@ -246,12 +308,12 @@ def discover_command(
 
     Exit codes: 0 done, 1 servers missing from the approved list (only when a list exists).
     """
-    _safe_stdout()
     found = discover(cwd=Path.cwd(), approved_path=approved)
     if output_format is DiscoverFormat.JSON:
-        sys.stdout.write(discover_report.render_json(found))
+        safe, _ = boundary.report(discover_report.render_json(found))
     else:
-        discover_report.print_report(found, Console(highlight=False))
+        safe, _ = boundary.screen(discover_report.render(found))
+    boundary.write(safe)
     raise typer.Exit(EXIT_FINDINGS if found.unapproved else EXIT_CLEAN)
 
 
@@ -261,38 +323,40 @@ def _scan_every(
     fail_on: FailOn,
     client: LlmClient | None,
     allow_exec: bool,
-    stderr: Console,
 ) -> NoReturn:
     """``scan --all``: every discovered server into one ``ScanSession``."""
     if output_format not in (OutputFormat.TERMINAL, OutputFormat.JSON):
-        stderr.print("error: --all supports --format terminal or json", markup=False)
+        _say("error: --all supports --format terminal or json")
         raise typer.Exit(EXIT_ERROR)
     found = discover(cwd=Path.cwd())
     if allow_exec and any(server.kind == "stdio" for server in found.servers):
-        stderr.print(f"Warning: {EXEC_WARNING}", style="bold red", markup=False)
+        _say(f"Warning: {EXEC_WARNING}", "bold red")
     for warning in found.warnings:
-        stderr.print(f"warning: {escape_text(warning)}", markup=False)
+        _say(f"warning: {escape_text(warning)}")
     for note in discover_report.notes(found):
-        stderr.print(f"note: {note}", markup=False)
+        _say(f"note: {note}")
     run = scan_all(found.servers, allow_exec=allow_exec, llm=client)
-
+    # Each scan on its own first, so a hidden secret is reported for the server that sent it.
+    run = SessionScan(
+        tuple(
+            replace(e, scan=_finish(e.scan, OutputFormat.JSON, screen=False)[1]) if e.scan else e
+            for e in run.entries
+        )
+    )
     if output_format is OutputFormat.JSON:
-        text = session_report.render_json(run)
-    elif output is not None:
-        text = session_report.plain_text(run)
-    if output is None and output_format is OutputFormat.TERMINAL:
-        session_report.print_report(run, Console(highlight=False))
-    elif output is None:
-        sys.stdout.write(text)
+        safe, _ = boundary.report(session_report.render_json(run))
     else:
-        _write_report(output, text, stderr)
-        stderr.print(f"{output_format} session report written to {output}", markup=False)
+        width = None if output is None else REPORT_WIDTH
+        safe, _ = boundary.screen(session_report.render(run), width)
+    if output is None:
+        boundary.write(safe)
+    else:
+        _save(output, safe)
+        _say(f"{output_format} session report written to {output}")
 
     skipped = sum(entry.status == "skipped" for entry in run.entries)
     if skipped:
-        stderr.print(
-            f"note: {skipped} stdio server(s) skipped; pass --allow-exec to run them", markup=False
-        )
+        _say(f"note: {skipped} stdio server(s) skipped; pass --allow-exec to run them")
     codes = [exit_code(scan, fail_on) for scan in run.scans]
     failed = any(entry.status == "failed" for entry in run.entries)
     if EXIT_ERROR in codes or (failed and not codes):
@@ -311,34 +375,35 @@ def exit_code(outcome: Scan, fail_on: FailOn) -> int:
 
 
 RENDERERS: dict[OutputFormat, Callable[[Scan], str]] = {
-    OutputFormat.TERMINAL: terminal.plain_text,
     OutputFormat.JSON: json_report.render,
     OutputFormat.SARIF: sarif.render,
     OutputFormat.MARKDOWN: markdown.render,
 }
-"""Each format as text; the terminal format is only used this way for ``--output``."""
+"""Each format that is plain text. The terminal report is not: see :func:`_finish`."""
 
 
-def _print(outcome: Scan, output_format: OutputFormat) -> None:
-    if output_format is OutputFormat.TERMINAL:
-        terminal.print_report(outcome, Console(highlight=False))
-    else:
-        sys.stdout.write(RENDERERS[output_format](outcome))
+def _finish(
+    outcome: Scan, output_format: OutputFormat, *, screen: bool
+) -> tuple[boundary.SafeText, Scan]:
+    """The finished report, and the scan it shows. When a secret only showed up in the finished
+    report, the scan gets a finding for it and the report is made again."""
+
+    def make(shown: Scan) -> tuple[boundary.SafeText, bool]:
+        if output_format is OutputFormat.TERMINAL:  # masked before its lines are wrapped
+            return boundary.screen(terminal.render(shown), None if screen else REPORT_WIDTH)
+        return boundary.report(RENDERERS[output_format](shown))
+
+    safe, hidden = make(outcome)
+    if hidden:
+        outcome = with_hidden_secret(outcome, "report")
+        safe, _ = make(outcome)
+    return safe, outcome
 
 
-def _write_report(output: Path, text: str, stderr: Console) -> None:
-    """Write ``text`` to ``output``, or exit with an error when that is not possible."""
+def _save(output: Path, text: boundary.SafeText) -> None:
+    """Write the report to ``output``, or exit with an error when that is not possible."""
     try:
-        output.write_text(text, encoding="utf-8", newline="\n")
+        boundary.save(output, text)
     except OSError as exc:
-        stderr.print(f"error: cannot write {output}: {exc.strerror}", markup=False)
+        _say(f"error: cannot write {output}: {exc.strerror}")
         raise typer.Exit(EXIT_ERROR) from None
-
-
-def _safe_stdout() -> None:
-    """Never crash on a character the console encoding lacks (e.g. CJK text in a cp1252
-    console): write an escape for it instead."""
-    for stream in (sys.stdout, sys.stderr):
-        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
-        if encoding != "utf8" and isinstance(stream, io.TextIOWrapper):
-            stream.reconfigure(errors="backslashreplace")

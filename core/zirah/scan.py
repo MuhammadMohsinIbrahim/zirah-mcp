@@ -11,24 +11,32 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from zirah import boundary
 from zirah.analyzers import bundle_files
-from zirah.analyzers.base import Analyzer, ScanContext, discover_analyzers
+from zirah.analyzers.base import Analyzer, AnalyzerError, ScanContext, discover_analyzers
 from zirah.analyzers.bundle_files import FileCheck, check_files
-from zirah.analyzers.common import fields_over_limit, redact_target
+from zirah.analyzers.common import (
+    HIDDEN_SNIPPET,
+    OUTPUT_PREFIX,
+    fields_over_limit,
+    redact_target,
+    rule_finding,
+)
 from zirah.coverage import bundle_coverage, long_texts, manifest_coverage
 from zirah.discover import DiscoveredServer
 from zirah.egress import remote_label
 from zirah.judge import Judge
-from zirah.llm.base import LlmClient
+from zirah.llm.base import LlmClient, LlmError
 from zirah.loaders import Loaded, LoaderError, load_static
 from zirah.loaders.bundle import SUFFIXES, Bundle, is_bundle, load_bundle
 from zirah.loaders.http import HttpTransportName, load_http
 from zirah.loaders.stdio import load_stdio
+from zirah.masking import Masker, bundled_secret_rules
 from zirah.models import (
     BundleInfo,
     Engine,
@@ -62,7 +70,8 @@ class ScanError(Exception):
 class AnalyzerFailure:
     analyzer: str
     error: str
-    """Exception type and message, e.g. ``"ValueError: bad input"``."""
+    """What stopped it. For an unexpected error only its kind and place, e.g. ``ValueError at
+    scoring.py:120``, because its message can quote the scanned text."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +80,7 @@ class Scan:
 
     result: ScanResult
     manifest: Manifest
+    """The scanned manifest with its secrets masked, for showing names in reports."""
     score: Score
     failures: tuple[AnalyzerFailure, ...] = ()
     references: tuple[tuple[str, tuple[str, ...]], ...] = ()
@@ -171,13 +181,27 @@ def _scan_loaded(
     if not classes:
         raise ScanError("no analyzers to run")
 
-    judge = Judge(llm, pack) if llm is not None else None
-    ctx = ScanContext(target=loaded.target, rules=pack, llm=llm, judge=judge, texts=loaded.texts)
     manifest_sha256 = loaded.manifest.sha256()
+    masker = _masker(pack, manifest_sha256)
+    judge = Judge(llm, pack, masker) if llm is not None else None
+    ctx = ScanContext(
+        target=loaded.target,
+        rules=pack,
+        llm=llm,
+        judge=judge,
+        texts=loaded.texts,
+        masker=masker,
+    )
+    masked_late = llm.masked_late if llm is not None else 0
+    contexts = [replace(ctx, masker=masker.copy()) for _ in classes]  # one for each thread
     with ThreadPoolExecutor(max_workers=min(len(classes), MAX_WORKERS)) as pool:
-        futures = [pool.submit(_run, cls, loaded.manifest, ctx) for cls in classes]
+        futures = [
+            pool.submit(_run, cls, loaded.manifest, own)
+            for cls, own in zip(classes, contexts, strict=True)
+        ]
         # Collected in submission order, so the result does not depend on thread timing.
         outcomes = [future.result() for future in futures]
+    masker.learn(own.masker for own in contexts)
 
     llm_tried = judge is not None and any(cls.engine is Engine.LLM for cls in classes)
     llm_complete = llm_tried and not any(
@@ -201,21 +225,21 @@ def _scan_loaded(
             findings.setdefault(finding.id, finding)
 
     bundle = loaded.bundle
-    checked = _check_bundle(bundle, pack) if bundle is not None else None
+    checked = _check_bundle(bundle, pack, masker) if bundle is not None else None
     if isinstance(checked, AnalyzerFailure):
         failures.append(checked)
         checked = None
     for finding in checked.findings if checked is not None else ():
         findings.setdefault(finding.id, finding)
 
-    long = long_texts(fields_over_limit(loaded.manifest, ctx), pack.for_module(Module.D4))
+    long = long_texts(fields_over_limit(loaded.manifest, ctx))
     deduped = tuple(findings.values())
     scored = score(deduped)
     unread = bundle is not None and bundle.manifest_sha256 is None
     trust_score, grade = NOTHING_INSPECTED if unread else (scored.trust_score, scored.grade)
     result = ScanResult(
         # Secrets in the command line and the path of a URL stay out of every report.
-        target=redact_target(loaded.target, pack.for_module(Module.D4)),
+        target=redact_target(loaded.target, masker),
         manifest_sha256=manifest_sha256,
         rulepack_version=pack.version,
         findings=deduped,
@@ -234,24 +258,28 @@ def _scan_loaded(
         ),
     )
     fired = {finding.rule_id for finding in deduped}
-    return Scan(
-        result=result,
-        manifest=loaded.manifest,
-        score=scored,
-        failures=tuple(failures),
+    done = Scan(
+        # Every text in the result is masked once more, so a field someone adds later is covered.
+        result=masker.everything(result),
+        manifest=masker.everything(loaded.manifest),
+        score=masker.everything(scored),
+        failures=masker.everything(tuple(failures)),
         references=tuple(
             (rule.id, rule.references)
             for rule in sorted(pack.rules, key=lambda r: r.id)
             if rule.id in fired and rule.references
         ),
     )
+    if llm is not None and llm.masked_late > masked_late:
+        return with_hidden_secret(done, "llm-request")
+    return done
 
 
-def _check_bundle(bundle: Bundle, pack: RulePack) -> FileCheck | AnalyzerFailure:
+def _check_bundle(bundle: Bundle, pack: RulePack, masker: Masker) -> FileCheck | AnalyzerFailure:
     try:
-        return check_files(bundle, pack)
+        return check_files(bundle, pack, masker)
     except Exception as exc:  # like an analyzer: the rest of the report is still useful
-        return AnalyzerFailure(bundle_files.NAME, f"{type(exc).__name__}: {exc}")
+        return AnalyzerFailure(bundle_files.NAME, _error(exc))
 
 
 def _bundle_info(bundle: Bundle) -> BundleInfo:
@@ -268,7 +296,50 @@ def _run(
     try:
         return cls().run(manifest, ctx)
     except Exception as exc:  # one analyzer must never take the scan down
-        return AnalyzerFailure(analyzer=cls.name, error=f"{type(exc).__name__}: {exc}")
+        return AnalyzerFailure(analyzer=cls.name, error=_error(exc))
+
+
+def _error(exc: Exception) -> str:
+    """Zirah's own errors say what went wrong. Any other message can quote the scanned text."""
+    if isinstance(exc, LlmError | AnalyzerError):
+        return f"{type(exc).__name__}: {exc}"
+    return boundary.error_place(exc)
+
+
+def _masker(pack: RulePack, manifest_sha256: str) -> Masker:
+    """Masks what the secret rules of ``pack`` find. The bundled ones always take part, so a pack
+    without secret rules does not turn masking off."""
+    rules = {rule.id: rule for rule in (*bundled_secret_rules(), *pack.for_module(Module.D4))}
+    return Masker(tuple(rules.values()), manifest_sha256)
+
+
+def with_hidden_secret(outcome: Scan, where: str) -> Scan:
+    """``outcome`` with a finding that says a secret only showed up when ``where`` was finished:
+    the scanned text got past the first masking. The score counts it."""
+    rule = load_rulepack().masking_rule("hidden_secret")
+    if rule is None:  # pragma: no cover - the bundled pack has it, and a test checks that
+        raise ScanError("the bundled rule pack has no rule for hidden secrets")
+    finding = rule_finding(rule, f"{OUTPUT_PREFIX}/{where}", HIDDEN_SNIPPET, Engine.STATIC)
+    old = outcome.result
+    if finding.id in {f.id for f in old.findings}:
+        return outcome
+    findings = (*old.findings, finding)
+    scored = score(findings)
+    unread = old.score_breakdown is None
+    changes: dict[str, Any] = {
+        "findings": findings,
+        "engines_used": (*old.engines_used, Engine.STATIC),
+        "trust_score": old.trust_score if unread else scored.trust_score,
+        "grade": old.grade if unread else scored.grade,
+        "score_breakdown": None if unread else scored.breakdown,
+    }
+    links = dict(outcome.references) | ({rule.id: rule.references} if rule.references else {})
+    return replace(
+        outcome,
+        result=ScanResult.model_validate(dict(old) | changes),
+        score=scored,
+        references=tuple(sorted(links.items())),
+    )
 
 
 def _engines(classes: Sequence[type[Analyzer]], *, llm_complete: bool) -> tuple[Engine, ...]:
@@ -294,8 +365,11 @@ class SessionEntry:
 
 @dataclass(frozen=True, slots=True)
 class SessionScan:
-    session: ScanSession
     entries: tuple[SessionEntry, ...]
+
+    @property
+    def session(self) -> ScanSession:
+        return ScanSession(results=tuple(scan.result for scan in self.scans))
 
     @property
     def scans(self) -> tuple[Scan, ...]:
@@ -317,13 +391,13 @@ def scan_all(
     scanned once; a server that cannot be loaded is reported as failed and the run goes on.
     """
     pack = rules if rules is not None else load_rulepack()
-    secret_rules = pack.for_module(Module.D4)
+    masker = _masker(pack, "")
     entries: list[SessionEntry] = []
     first_seen: dict[tuple[Any, ...], str] = {}
     for server in servers:
         target = server.target()
         label = f"{server.client}/{server.name}"
-        keys = (target.identity, redact_target(target, secret_rules).identity)
+        keys = (target.identity, redact_target(target, masker).identity)
         earlier = next((first_seen[k] for k in keys if k in first_seen), None)
         if earlier is not None:
             entries.append(SessionEntry(server, "duplicate", message=f"same server as {earlier}"))
@@ -348,8 +422,7 @@ def scan_all(
                 loaded, rules=pack, analyzers=analyzers, clock=clock, started_at=started_at, llm=llm
             )
         except (LoaderError, ScanError) as exc:
-            entries.append(SessionEntry(server, "failed", message=str(exc)))
+            entries.append(SessionEntry(server, "failed", message=masker.mask(str(exc), "error")))
             continue
         entries.append(SessionEntry(server, "scanned", scan=outcome))
-    session = ScanSession(results=tuple(e.scan.result for e in entries if e.scan is not None))
-    return SessionScan(session=session, entries=tuple(entries))
+    return SessionScan(tuple(entries))

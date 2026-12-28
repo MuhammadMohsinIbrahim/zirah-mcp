@@ -17,6 +17,7 @@
 #       remediation: Remove the invisible characters from the text.
 #       kind: codepoints             # regex | keywords | codepoints | llm (judge categories)
 #                                    # | chain (asset ids from assets.yaml)
+#                                    # | masking (found by the step that masks secrets)
 #       patterns: ["U+200B-U+200D", "U+2060"]
 #       ignore_case: true            # optional, default true (not used by codepoints)
 #       surfaces: [tools]            # optional: tools | prompts | resources | instructions |
@@ -26,4 +27,4 @@
 #       literals: []                 # optional: every match in a file contains one of these
 #       max_chars: 1000000           # optional: longer text is checked at its start and end only
 #       references: []               # optional https links, shown in reports
-version: "2026.12.4"
+version: "2026.12.5"

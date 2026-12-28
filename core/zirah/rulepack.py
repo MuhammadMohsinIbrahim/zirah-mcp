@@ -16,7 +16,7 @@ from collections.abc import Iterator, Sequence
 from enum import StrEnum
 from importlib.resources import as_file, files
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlsplit
 
 import yaml
@@ -34,6 +34,9 @@ from pydantic import (
 from zirah.models import Confidence, Module, Owasp, Severity
 
 PACK_FILE = "pack.yaml"
+NOT_TEXT = ("llm", "chain", "masking")
+"""Kinds of rules that never match text themselves."""
+MaskingCase = Literal["secret_in_name", "hidden_secret"]
 ASSETS_FILE = "assets.yaml"
 
 RuleId = Annotated[str, StringConstraints(pattern=r"^D\d{1,2}-[A-Z0-9]+(?:-[A-Z0-9]+)*$")]
@@ -113,6 +116,8 @@ class Rule(BaseModel):
     - ``llm``: each entry is a category the optional LLM judge may report (``snake_case``).
       These rules never match text themselves; they give the judge's findings their id,
       severity, confidence ceiling, OWASP mapping and remediation.
+    - ``masking``: each entry names a case the D4 analyzer reports itself, because no pattern
+      can: ``secret_in_name`` and ``hidden_secret``. These rules never match text themselves.
     - ``chain``: each entry is an asset id from the pack's ``assets.yaml``. The rule never
       matches text itself: its analyzer builds each finding's level from source, directive
       and sink (see :class:`Catalog`). ``severity`` and ``confidence`` are the highest the
@@ -123,6 +128,11 @@ class Rule(BaseModel):
 
     ``file_patterns`` replace ``patterns`` for the ``files`` surface, where source code makes a
     looser pattern match too much.
+
+    ``mask_patterns`` say what to hide, in addition to what ``patterns`` report. They may match
+    far too much for a report, because hiding a harmless word costs nothing and showing half a
+    key does. ``mask_value`` is what the secret in such a match has to contain. ``mask_literals``
+    are like ``literals``, in small letters: each match has one of them, in any case.
 
     ``literals`` speed up a search in files. Each match must contain at least one of them, so
     a file without any is searched for these plain strings only.
@@ -145,12 +155,15 @@ class Rule(BaseModel):
     owasp: Annotated[tuple[Owasp, ...], Field(min_length=1)]
     title: NonEmptyStr
     remediation: NonEmptyStr
-    kind: Literal["regex", "keywords", "codepoints", "llm", "chain"]
+    kind: Literal["regex", "keywords", "codepoints", "llm", "chain", "masking"]
     patterns: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
     ignore_case: bool = True
     surfaces: Annotated[tuple[Surface, ...], Field(min_length=1)] = MANIFEST_SURFACES
     min_entropy: Annotated[float, Field(gt=0)] | None = None
     file_patterns: tuple[NonEmptyStr, ...] = ()
+    mask_patterns: tuple[NonEmptyStr, ...] = ()
+    mask_value: NonEmptyStr | None = None
+    mask_literals: tuple[NonEmptyStr, ...] = ()
     literals: tuple[NonEmptyStr, ...] = ()
     max_chars: Annotated[int, Field(ge=2)] | None = None
     references: tuple[Reference, ...] = ()
@@ -158,6 +171,8 @@ class Rule(BaseModel):
 
     _pattern: re.Pattern[str] = PrivateAttr()
     _file_pattern: re.Pattern[str] = PrivateAttr()
+    _mask_pattern: re.Pattern[str] | None = PrivateAttr(default=None)
+    _mask_value: re.Pattern[str] | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _check_and_compile(self) -> Rule:
@@ -172,7 +187,17 @@ class Rule(BaseModel):
             raise ValueError("literals need ignore_case: false")
         if self.max_chars is not None and Surface.FILES in self.surfaces:
             raise ValueError("max_chars does not apply to files, which have their own limits")
+        if self.mask_patterns and (self.kind != "regex" or self.module is not Module.D4):
+            raise ValueError("mask_patterns need a regex rule of module D4")
+        if (self.mask_value or self.mask_literals) and not self.mask_patterns:
+            raise ValueError("mask_value and mask_literals need mask_patterns")
+        if any(part != part.casefold() for part in self.mask_literals):
+            raise ValueError("mask_literals must be in small letters")
         self._pattern = _compile(self)
+        if self.mask_patterns:
+            self._mask_pattern = _compile(self, self.mask_patterns)
+        if self.mask_value:
+            self._mask_value = _compile(self, (self.mask_value,))
         self._file_pattern = (
             _compile(self, self.file_patterns) if self.file_patterns else self._pattern
         )
@@ -191,7 +216,26 @@ class Rule(BaseModel):
         """All non-overlapping matches of this rule in ``text``."""
         return self._pattern.finditer(text)
 
+    @property
+    def mask_pattern(self) -> re.Pattern[str] | None:
+        return self._mask_pattern
 
+    def to_mask(self, text: str) -> Iterator[tuple[re.Match[str], bool]]:
+        """The matches of ``mask_patterns`` in ``text``, and whether each holds a value to hide."""
+        pattern, wanted, pos = self._mask_pattern, self._mask_value, 0
+        while pattern is not None and (match := pattern.search(text, pos)):
+            hide = wanted is None or all(
+                wanted.search(text[start:end]) for start, end in secret_spans(match)
+            )
+            yield match, hide
+            if hide:
+                pos = max(match.end(), pos + 1)
+            else:  # go on inside the match: its last word can be the name of the next secret
+                pos = max(match.start() + 1, match.end() - LONGEST_SECRET_NAME)
+
+
+LONGEST_SECRET_NAME = 40
+"""No name in a ``mask_patterns`` entry is longer, with the signs after it."""
 SECRET_GROUP = re.compile(r"secret(?:_\d+)?")
 """Regex groups holding the secret itself in a D4 rule; text around them is shown as is."""
 
@@ -214,6 +258,11 @@ def _compile(rule: Rule, patterns: Sequence[str] | None = None) -> re.Pattern[st
         if bad:
             raise ValueError(f"llm categories must be snake_case, got {bad[0]!r}")
         return re.compile(r"(?!)")  # matches nothing: the judge reports these, not a regex
+    if rule.kind == "masking":
+        bad = [p for p in rule.patterns if p not in get_args(MaskingCase)]
+        if bad:
+            raise ValueError(f"unknown masking case {bad[0]!r}")
+        return re.compile(r"(?!)")  # matches nothing: the D4 analyzer reports these
     if rule.kind == "chain":
         bad = [p for p in rule.patterns if not _ASSET_ID.fullmatch(p)]
         if bad:
@@ -417,8 +466,14 @@ class RulePack(BaseModel):
         return self
 
     def for_module(self, module: Module) -> tuple[Rule, ...]:
-        """The text-matching rules of ``module`` (``llm`` and ``chain`` rules are left out)."""
-        return tuple(r for r in self.rules if r.module is module and r.kind not in ("llm", "chain"))
+        """The text-matching rules of ``module`` (``llm``, ``chain`` and ``masking``
+        rules are left out)."""
+        return tuple(r for r in self.rules if r.module is module and r.kind not in NOT_TEXT)
+
+    def masking_rule(self, case: MaskingCase) -> Rule | None:
+        """The rule that reports ``case``, if the pack has one."""
+        cases = (r for r in self.rules if r.kind == "masking" and case in r.patterns)
+        return next(cases, None)
 
     def llm_rules(self) -> tuple[Rule, ...]:
         """The rules the LLM judge reports under, every module."""

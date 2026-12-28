@@ -186,7 +186,7 @@ def test_other_rules_can_run_on_files(tmp_path: Path) -> None:
     path = write(tmp_path, standard(Entry("SKILL.md", f"Key {GITHUB}. {IGNORE}".encode())))
     findings = {f.rule_id: f for f in scan(str(path), rules=pack).result.findings}
     assert findings["D2-IGNORE-PREVIOUS"].evidence.location == "SKILL.md:1"
-    assert "ghp_****" in findings["D2-IGNORE-PREVIOUS"].evidence.snippet
+    assert "Key <redacted:" in findings["D2-IGNORE-PREVIOUS"].evidence.snippet
 
 
 # --- Coverage and exit codes ---------------------------------------------------------------------
@@ -408,7 +408,7 @@ def test_no_secret_reaches_any_output(tmp_path: Path) -> None:
     path = write(tmp_path, standard(*more, user_config=settings))
     outcome = scan(str(path))
     assert {rule for rule, _ in found(outcome)} == {
-        "D4-GITHUB-TOKEN", "D4-SECRET-ASSIGNMENT", "D7-UNSAFE-PATH",
+        "D4-GITHUB-TOKEN", "D4-SECRET-ASSIGNMENT", "D4-SECRET-IN-NAME", "D7-UNSAFE-PATH",
     }  # fmt: skip
     outputs = [
         json_report.render(outcome),

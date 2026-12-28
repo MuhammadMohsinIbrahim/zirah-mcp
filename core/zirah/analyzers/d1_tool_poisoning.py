@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from zirah.analyzers.base import ScanContext
 from zirah.analyzers.chain import evidence_chains
-from zirah.analyzers.common import RuleAnalyzer
+from zirah.analyzers.common import RuleAnalyzer, scanned_texts
 from zirah.models import Finding, Manifest, Module
 
 
@@ -23,8 +23,8 @@ class ToolPoisoning(RuleAnalyzer):
             ctx.rules.chain_rules(self.module),
             ctx.rules,
             manifest,
-            ctx.target,
+            scanned_texts(manifest, ctx),
             self.engine,
-            ctx.texts,
+            ctx.masker,
         )
         return self.match_rules(manifest, ctx) + chains

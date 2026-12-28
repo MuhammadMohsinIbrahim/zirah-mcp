@@ -110,7 +110,7 @@ def _summary(scan: Scan) -> list[str]:
     else:
         found = "none"
     rows = [("Target", md_code(target_label(result.target), in_table=True))]
-    server = " ".join(p for p in (manifest.server_name, manifest.server_version) if p)
+    server = ", version ".join(p for p in (manifest.server_name, manifest.server_version) if p)
     if server:
         rows.append(("Server", md_text(server)))
     rows += [

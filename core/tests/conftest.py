@@ -30,6 +30,7 @@ import pytest
 from zirah import discover, egress
 from zirah.llm import ENV_VAR as LLM_ENV_VAR
 from zirah.llm import TIMEOUT_ENV_VAR, anthropic, openai
+from zirah.masking import PLACEHOLDER
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEST_COLUMNS = "100"
@@ -145,6 +146,12 @@ def squashed(text: str) -> str:
     secret that was folded across a line break.
     """
     return "".join(text.split())
+
+
+def uncoded(text: str) -> str:
+    """``text`` with every ``<redacted:ab12>`` as ``<redacted>``. The code depends on the
+    manifest and the place, so most tests do not name it."""
+    return PLACEHOLDER.sub("<redacted>", text)
 
 
 SKIP_REASON = (

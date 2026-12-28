@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
@@ -383,6 +384,8 @@ def test_server_that_closed_stdout_but_keeps_running() -> None:
     transport = bare_transport()
     transport.process = cast(Any, SimpleNamespace(wait=still_running))
     transport._stderr = bytearray(b"starting\nfatal: lost the database\n")
+    transport._stderr_reader = threading.Thread(target=bool)
+    transport._stderr_reader.start()
     message = str(transport._exited())
     assert message == (
         "broken: the server closed its output; last stderr line: 'fatal: lost the database'"

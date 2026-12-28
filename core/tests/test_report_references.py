@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 
 import jsonschema  # type: ignore[import-untyped]
 import pytest
-from rich.console import Console
 
+from zirah import boundary
 from zirah.loaders import Loaded
 from zirah.models import Manifest, Target, TargetKind, Tool
 from zirah.report import json as json_report
@@ -39,10 +38,7 @@ def pack_with(links: tuple[str, ...]) -> RulePack:
 
 
 def on_screen(outcome: Scan, width: int) -> str:
-    console = Console(file=io.StringIO(), width=width)
-    terminal.print_report(outcome, console)
-    assert isinstance(console.file, io.StringIO)
-    return console.file.getvalue()
+    return boundary.plain_text(terminal.render(outcome), width)
 
 
 def sarif_rule(outcome: Scan) -> dict[str, object]:

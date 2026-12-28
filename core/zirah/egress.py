@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-import sys
 import threading
 from typing import Final
 from urllib.parse import urlsplit
+
+from zirah import boundary
 
 HASH_CHARS: Final = 6
 """Length of the path hash: enough to tell two servers on one host apart, far too short to
@@ -70,9 +71,8 @@ def announce(destination: str, sent: str, selected_by: str) -> None:
         if destination in _seen:
             return
         _seen.add(destination)
-        print(
-            f"notice: sending {sent} to {destination} (selected by {selected_by})", file=sys.stderr
-        )
+        text = f"notice: sending {sent} to {destination} (selected by {selected_by})"
+        boundary.say(boundary.message(text))
 
 
 def reset() -> None:

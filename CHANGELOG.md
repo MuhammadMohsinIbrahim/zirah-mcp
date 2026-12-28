@@ -11,19 +11,20 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ### Security
 
-- A key or password that is split by invisible characters is now redacted. Before, a report could
-  show it, and `--llm` could send it to the LLM provider you chose.
+- Secrets are masked more thoroughly in reports, error messages, `discover` output and LLM requests.
+  More is masked than reported: a placeholder such as `YOUR_TOKEN_1234` is hidden but is no finding.
+- All output now goes through one place. It masks the finished report or LLM request again and
+  checks it. If a secret is still there, nothing is written or sent and the exit code is 2.
+- New rule `D4-SECRET-IN-NAME` (high): a secret inside a name. New rule `D4-REDACTION-EVASION`
+  (high): a secret written so that a plain search does not find it. Rule pack 2026.12.5.
 
 ### Fixed
 
-- Five rules took far too long on text made to slow them down, for example `<b ` repeated thousands
-  of times: `D1-HIDDEN-HTML`, `D1-REMOTE-IMAGE`, `D1-ACTIVE-HTML`, `D2-MARKDOWN-EXFIL` and
-  `D4-URL-CREDENTIALS`. Their time now grows in step with the length of the text. 0.1.0 and 0.1.1
-  have this problem.
-- These five rules read at most 1,000,000 characters of one text, half from the start and half from
-  the end. Spaces and invisible characters used as padding do not count. If a text is longer, the
+- Some rules were slow on long text. They are now fast.
+- `D1-HIDDEN-HTML`, `D1-REMOTE-IMAGE`, `D1-ACTIVE-HTML`, `D2-MARKDOWN-EXFIL` and
+  `D4-URL-CREDENTIALS` read at most 1,000,000 characters of one text, half from the start and half
+  from the end. Spaces and invisible characters used as padding do not count. If a text is longer, the
   report says that a part was not checked, and the exit code is 2.
-- The same five rules also find a match that is split by invisible characters.
 - `D1-HIDDEN-HTML` finds a hidden tag that is cut off by the next tag. `D4-URL-CREDENTIALS` finds a
   URL that is joined to the word before it, such as `DB_postgres://...`. Rule pack 2026.12.4.
 - `discover` and `scan --all` now find Claude Desktop servers when the app does not use the
@@ -40,6 +41,8 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 - `scan --all` now prints the warnings from `discover`, for example about a config file that
   is not valid JSON. Before, such a file was left out without a message.
 - An empty config file is reported as a file without servers, not as broken JSON.
+- Any unexpected error now ends with exit code 2 and one line without a traceback. Before, it could
+  end with 1, which means "findings". Ctrl+C also ends with 2.
 
 ### Added
 
@@ -65,6 +68,14 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
   rules that fired. SARIF has the same links in the rule help. JSON reports do not change.
 
 ### Changed
+
+- A secret is now shown as `<redacted:ab12>` and not as its first characters and `****`. The code
+  comes from the hash of the manifest and the place, not from the secret. The rule name says what
+  kind of secret it is. LLM requests use the same form in place of `[REDACTED:<type>]`.
+- The ids of findings that quote a secret change once, because the text they quote changed.
+- Reports write the server as `name, version 1.0`. Terminal reports put locations in brackets.
+- When a check fails, the report names the kind of error and its place in Zirah, not its message,
+  because the message can quote the scanned text.
 
 - Reports show the new names of two clients next to the old ones: Grok Build (formerly Cursor)
   and Devin Desktop (formerly Windsurf). The ids `cursor` and `windsurf` in JSON reports and

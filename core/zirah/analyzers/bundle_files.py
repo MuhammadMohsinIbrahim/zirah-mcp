@@ -17,20 +17,18 @@ from dataclasses import dataclass
 
 from zirah.analyzers.common import (
     context_snippet,
-    redact_match,
-    redact_secrets,
     rule_finding,
-    secret_places,
 )
-from zirah.analyzers.d4_secrets import random_enough
 from zirah.loaders.bundle import Bundle, BundleFile
+from zirah.masking import Masker, Span, random_enough
 from zirah.models import Engine, Finding, Module
-from zirah.rulepack import Rule, RulePack, Surface
+from zirah.rulepack import NOT_TEXT, Rule, RulePack, Surface
 
 NAME = "bundle-files"
 """What the check is called when it fails, like the name of an analyzer."""
 
 
+NEW_LINE = "\n"
 ARCHIVE_PREFIX = "archive:"
 """Locations of findings about a file name start with this, e.g. ``archive:../run.js``."""
 
@@ -42,18 +40,24 @@ class FileCheck:
     """Files that were not (fully) inspected. Their text is left out."""
 
 
-def check_files(bundle: Bundle, pack: RulePack, *, use_literals: bool = True) -> FileCheck:
+def check_files(
+    bundle: Bundle, pack: RulePack, masker: Masker | None = None, *, use_literals: bool = True
+) -> FileCheck:
     """Run the file rules of ``pack`` over ``bundle``.
 
     ``use_literals`` skips a rule on a file that has none of the rule's ``literals``. Turning it
     off changes the time and never the findings."""
-    secrets = pack.for_module(Module.D4)
-    rules = [rule for rule in pack.rules if rule.kind not in ("llm", "chain")]
+    masker = masker or Masker()
+    in_name = pack.masking_rule("secret_in_name")
+    rules = [rule for rule in pack.rules if rule.kind not in NOT_TEXT]
     name_rules = [rule for rule in rules if Surface.FILE_NAMES in rule.surfaces]
     file_rules = [rule for rule in rules if Surface.FILES in rule.surfaces]
     findings: list[Finding] = []
-    for name in bundle.names:
-        shown = redact_secrets(name, secrets)
+    shown_names: dict[str, str] = {}
+    for index, name in enumerate(bundle.names):
+        shown = shown_names[name] = masker.mask(name, f"{ARCHIVE_PREFIX}{index}")
+        if in_name is not None and any(secret.likely for secret in masker.find(name)):
+            findings.append(rule_finding(in_name, ARCHIVE_PREFIX + shown, shown, Engine.STATIC))
         findings += [
             rule_finding(rule, ARCHIVE_PREFIX + shown, shown, Engine.STATIC)
             for rule in name_rules
@@ -62,17 +66,20 @@ def check_files(bundle: Bundle, pack: RulePack, *, use_literals: bool = True) ->
     skipped: list[BundleFile] = []
     for file in bundle.files():
         if file.reason is not None:
-            shown = redact_secrets(file.name, secrets)
+            shown = shown_names.get(file.name) or masker.mask(file.name, ARCHIVE_PREFIX)
             skipped.append(BundleFile(shown, reason=file.reason, detail=file.detail))
         if file.text is not None:
-            findings += _check_text(file.name, file.text, file_rules, secrets, use_literals)
+            shown = shown_names.get(file.name) or masker.mask(file.name, ARCHIVE_PREFIX)
+            findings += _check_text(shown, file.text, file_rules, masker, use_literals)
         del file
     return FileCheck(tuple(findings), tuple(skipped))
 
 
 def _check_text(
-    name: str, text: str, rules: Sequence[Rule], secrets: Sequence[Rule], use_literals: bool
+    name: str, text: str, rules: Sequence[Rule], masker: Masker, use_literals: bool
 ) -> Iterator[Finding]:
+    """``name`` is the masked name of the file."""
+    secrets: list[Span] | None = None  # the same for every rule, and slow for a large file
     for rule in rules:
         if use_literals and rule.literals and not any(part in text for part in rule.literals):
             continue
@@ -84,16 +91,11 @@ def _check_text(
         first = next(matches, None)
         if first is None:
             continue
+        place = f"{name}:{text.count(NEW_LINE, 0, first.start()) + 1}"
         if rule.module is Module.D4:
-            snippet = redact_match(first)
+            snippet = masker.mask_match(first, place)
         else:
-            spans = secret_places(text, secrets)
-            snippet = context_snippet(text, first.start(), first.end(), keep_whole=spans)
-        line = text.count("\n", 0, first.start()) + 1
-        finding = rule_finding(
-            rule,
-            f"{redact_secrets(name, secrets)}:{line}",
-            redact_secrets(snippet, secrets),
-            Engine.STATIC,
-        )
+            secrets = masker.places(text) if secrets is None else secrets
+            snippet = context_snippet(text, first.start(), first.end(), keep_whole=secrets)
+        finding = rule_finding(rule, place, masker.mask(snippet, place), Engine.STATIC)
         yield finding.model_copy(update={"more_matches": sum(1 for _ in matches)})

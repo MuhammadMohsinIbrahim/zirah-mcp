@@ -25,11 +25,9 @@ from typing import Any
 from zirah.analyzers.common import (
     TextField,
     context_snippet,
-    iter_text,
     normalize,
-    redact_secrets,
-    secret_places,
 )
+from zirah.masking import Masker
 from zirah.models import (
     Chain,
     Confidence,
@@ -37,12 +35,10 @@ from zirah.models import (
     Evidence,
     Finding,
     Manifest,
-    Module,
     Severity,
-    Target,
     Tool,
 )
-from zirah.rulepack import Catalog, Rule, RulePack
+from zirah.rulepack import Asset, Catalog, Rule, RulePack
 
 LEVELS: dict[int, Severity | None] = {1: None, 2: Severity.HIGH, 3: Severity.CRITICAL}
 """Severity by number of signals. ``None``: the asset's own level."""
@@ -125,22 +121,28 @@ def evidence_chains(
     rules: Sequence[Rule],
     pack: RulePack,
     manifest: Manifest,
-    target: Target,
+    fields: Sequence[TextField],
     engine: Engine,
-    texts: Sequence[TextField] = (),
+    masker: Masker,
 ) -> list[Finding]:
-    """The findings of the ``chain`` ``rules`` in ``manifest`` and ``texts``: at most one per
-    rule and location, for the strongest asset named there."""
+    """The findings of the ``chain`` ``rules`` in ``fields``, the texts of ``manifest``: at most
+    one per rule and location, for the strongest asset named there."""
     catalog = pack.catalog
     if catalog is None or not rules:
         return []
-    secret_rules = pack.for_module(Module.D4)
+    # Patterns are read once here: pydantic private attributes are slow to look up.
+    assets = {
+        rule.id: [(a, catalog.asset_pattern(a.id)) for a in catalog.assets if a.id in rule.patterns]
+        for rule in rules
+    }
     findings: list[Finding] = []
-    for field in (*iter_text(manifest, target), *texts):
+    for field in fields:
         for rule in rules:
             if field.surface not in rule.surfaces:
                 continue
-            finding = _chain_finding(rule, catalog, field, manifest, engine, secret_rules)
+            finding = _chain_finding(
+                rule, assets[rule.id], catalog, field, manifest, engine, masker
+            )
             if finding is not None:
                 findings.append(finding)
     return findings
@@ -156,18 +158,18 @@ def _tool_for(field: TextField, manifest: Manifest) -> tuple[Tool | None, str]:
 
 def _chain_finding(
     rule: Rule,
+    assets: Sequence[tuple[Asset, re.Pattern[str]]],
     catalog: Catalog,
     field: TextField,
     manifest: Manifest,
     engine: Engine,
-    secret_rules: Sequence[Rule],
+    masker: Masker,
 ) -> Finding | None:
     norm = normalize(field.text, slashes=True)
     found = [
         (asset, match)
-        for asset in catalog.assets
-        if asset.id in rule.patterns
-        and (match := catalog.asset_pattern(asset.id).search(norm.text)) is not None
+        for asset, pattern in assets
+        if (match := pattern.search(norm.text)) is not None
     ]
     if not found:
         return None
@@ -183,15 +185,12 @@ def _chain_finding(
             sink.append(f"parameter '{_unescape(own.group(1))}' (source is in its schema)")
         if call_tied and tool is not None and accepts_free_text(tool.input_schema):
             sink.append(CALL_SINK)
-    sink = list(dict.fromkeys(sink))
+    sink = [masker.mask(name, f"{field.location}/sink") for name in dict.fromkeys(sink)]
 
     signals = 1 + bool(directive) + bool(sink)
     severity = LEVELS[signals] or asset.level
     start, end = norm.original_span(match.start(), match.end())
-    secrets = secret_places(field.text, secret_rules)
-    snippet = redact_secrets(
-        context_snippet(field.text, start, end, keep_whole=secrets), secret_rules
-    )
+    snippet = context_snippet(field.text, start, end, keep_whole=masker.places(field.text))
     return Finding(
         module=rule.module,
         rule_id=rule.id,
@@ -199,7 +198,7 @@ def _chain_finding(
         confidence=CONFIDENCE[signals],
         owasp=rule.owasp,
         title=rule.title,
-        evidence=Evidence(location=field.location, snippet=snippet),
+        evidence=Evidence(location=field.location, snippet=masker.mask(snippet, field.location)),
         remediation=rule.remediation,
         engine=engine,
         chain=Chain(

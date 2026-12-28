@@ -5,9 +5,9 @@ given schema. Temperature is always 0. Requests have a timeout and a response si
 errors never include request headers or response bodies, so API keys cannot leak into logs or
 reports.
 
-Every request goes through :meth:`LlmClient._post`, which providers cannot override. It
-replaces secret values in the request body with ``[REDACTED:<type>]`` before anything is sent,
-and if that fails, nothing is sent (see :mod:`zirah.llm.redact`).
+Every request goes through :meth:`LlmClient._post`, which providers cannot override. It masks
+secrets in the finished request and checks it again, and if either fails, nothing is sent (see
+:mod:`zirah.boundary`).
 """
 
 from __future__ import annotations
@@ -18,8 +18,7 @@ from typing import Any, ClassVar, Final, final
 
 import httpx
 
-from zirah import egress
-from zirah.llm.redact import redact_payload
+from zirah import boundary, egress
 from zirah.models import LlmProvider, LlmReason
 
 TEMPERATURE: Final = 0.0
@@ -70,6 +69,8 @@ class LlmClient(ABC):
         self._transport = transport
         self.selected_by = "the calling code"
         """What chose this provider, for the egress notice: ``--llm`` or ``ZIRAH_LLM``."""
+        self.masked_late = 0
+        """How many requests still had a secret in them when they were finished."""
 
     @property
     def timeout(self) -> float:
@@ -89,22 +90,23 @@ class LlmClient(ABC):
     def _post(self, url: str, payload: dict[str, Any], headers: dict[str, str]) -> Any:
         """POST ``payload`` as JSON and return the decoded JSON response.
 
-        The one way a provider sends anything. Secret values in ``payload`` are redacted first;
-        if redaction fails for any reason, nothing is sent (fail closed). The destination is
-        then announced on stderr. ``headers`` carry the provider's own API key and are sent as
-        given.
+        The one way a provider sends anything. Secrets in ``payload`` are masked first; if that
+        fails for any reason, or one is still there, nothing is sent (fail closed). The destination
+        is then announced on stderr. ``headers`` carry the provider's own API key and are sent
+        as given.
         """
         try:
-            body = redact_payload(payload)
-        except Exception:  # fail closed: an unredacted body must never be sent
+            body, masked = boundary.request(payload)
+        except Exception:  # fail closed: an unmasked body must never be sent
             raise LlmError(
                 f"{self.provider}: could not redact secrets from the request; nothing was sent",
                 LlmReason.REDACTION_FAILED,
             ) from None
+        self.masked_late += masked
         egress.announce(f"{self.provider} at {egress.origin(url)}", SENT_TEXT, self.selected_by)
         try:
             with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                response = client.post(url, json=body, headers=headers)
+                response = boundary.send(client, url, body, headers)
         except httpx.TimeoutException:
             raise LlmError(
                 f"{self.provider}: no response within {self._timeout:g} s", LlmReason.TIMEOUT
