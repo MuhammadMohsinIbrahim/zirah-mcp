@@ -411,8 +411,9 @@ class ScoreDeduction(_Model):
     """Severity weight times confidence multiplier."""
     share: Annotated[float, Field(gt=0, le=1)]
     """1 for the heaviest finding at its location, less for the others there."""
-    decay: Annotated[float, Field(gt=0, le=1)]
-    """Diminishing-returns factor of the finding's location."""
+    decay: Annotated[float, Field(ge=0, le=1)]
+    """Diminishing-returns factor of the finding's location. It is rounded, so it is 0 when
+    very many locations weigh more."""
     points: Annotated[float, Field(ge=0)]
 
 

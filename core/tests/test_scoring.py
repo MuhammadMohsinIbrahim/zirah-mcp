@@ -279,3 +279,16 @@ def test_score_never_goes_below_zero() -> None:
     result = score(spread(*[(C, MED)] * 30))
     assert result.uncapped_score == 0
     assert result.trust_score == 0
+
+
+@pytest.mark.parametrize("places", [65, 66, 67, 5_000])
+def test_findings_in_very_many_places_get_a_score(places: int) -> None:
+    result = score(spread(*[(M, HI)] * places))
+    assert (result.trust_score, result.grade) == (60, Grade.C)
+    assert len(result.deductions) == places
+    assert [d.decay > 0 for d in result.deductions] == [rank < 66 for rank in range(places)]
+
+
+def test_many_findings_in_one_place_count_as_one_place() -> None:
+    result = score(same_place(*[(M, HI)] * 70))
+    assert {d.decay for d in result.deductions} == {1}

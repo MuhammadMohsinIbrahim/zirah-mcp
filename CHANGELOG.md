@@ -20,6 +20,9 @@ Rule pack versions (`YYYY.MM.N`) are recorded in every scan result and noted per
 
 ### Fixed
 
+- Zirah no longer stops when a scan has findings in 67 or more places. 0.1.0 and 0.1.1 gave no report
+  in that case.
+- Large manifests scan faster.
 - Some rules were slow on long text. They are now fast.
 - `D1-HIDDEN-HTML`, `D1-REMOTE-IMAGE`, `D1-ACTIVE-HTML`, `D2-MARKDOWN-EXFIL` and
   `D4-URL-CREDENTIALS` read at most 1,000,000 characters of one text, half from the start and half
