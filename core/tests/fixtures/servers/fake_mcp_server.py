@@ -4,7 +4,7 @@ It speaks just enough of either protocol era, and misbehaves on request:
 
     python fake_mcp_server.py [--era legacy|modern] [--version V] [--tools N] [--page-size N]
                               [--hang] [--flood] [--exit] [--noisy] [--child PIDFILE]
-                              [--bad-cursor] [--no-result]
+                              [--bad-cursor] [--no-result] [--start-after SECONDS]
 """
 
 from __future__ import annotations
@@ -71,6 +71,7 @@ def main() -> None:
     parser.add_argument("--child")
     parser.add_argument("--bad-cursor", action="store_true")
     parser.add_argument("--no-result", action="store_true")
+    parser.add_argument("--start-after", type=float, default=0)
     parser.add_argument("--token")  # accepted and ignored: lets tests pass a fake secret
     parser.add_argument("--echo-env")  # report whether this env variable was set
     opts = parser.parse_args()
@@ -86,6 +87,7 @@ def main() -> None:
         sys.stdout.write("x" * (9 * 1024 * 1024) + "\n")
         sys.stdout.flush()
 
+    time.sleep(opts.start_after)
     all_tools = tools(opts.tools)
     instructions = INSTRUCTIONS
     if opts.echo_env:

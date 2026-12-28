@@ -47,6 +47,7 @@ from zirah.models import (
     ScanSession,
     TargetKind,
 )
+from zirah.report.common import escape_text
 from zirah.rulepack import RulePack, load_rulepack
 from zirah.scoring import NOTHING_INSPECTED, Score, score
 
@@ -411,7 +412,13 @@ def scan_all(
         started_at = clock()
         try:
             if target.kind is TargetKind.STDIO:
-                loaded = load_stdio(target.location, target.args, allow_exec=True, env=server.env)
+                loaded = load_stdio(
+                    target.location,
+                    target.args,
+                    allow_exec=True,
+                    env=server.env,
+                    label=escape_text(label),
+                )
             else:
                 loaded = load_http(
                     target.location,

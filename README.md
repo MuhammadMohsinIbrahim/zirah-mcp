@@ -440,9 +440,10 @@ transport with `--transport streamable-http` or `--transport sse`. Zirah sends n
 credentials, so servers that require auth cannot be scanned remotely yet; scan a static
 manifest instead.
 
-**`gave up after 120 s in total` or `no response to ... within 30 s`.** The server is slow
-to start or to answer. Servers launched with `npx -y` may be downloading packages; run the
-command once by hand first.
+**`gave up after 120 s in total`, `no response to ... within 30 s` or `the server did not answer
+within 90 s`.** The server is slow to start or to answer. Servers launched with `npx -y` or `uvx`
+may be downloading packages; run the command once by hand first. The limit of 90 s for local
+servers is not released yet.
 
 **Strange characters in the report.** Zirah prints invisible and control characters as
 escapes (`\u200b`, `\x1b`) on purpose, so you see what the model would receive.

@@ -222,3 +222,48 @@ def test_only_http_urls(url: str) -> None:
 def test_connection_refused() -> None:
     with pytest.raises(LoaderError, match="cannot connect"):
         load_http("http://127.0.0.1:9/mcp")
+
+
+# --- Limits --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("transport", ["StreamableHttpTransport", "SseTransport"])
+def test_remote_servers_keep_their_limits(
+    serve: Any,
+    transport: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(mcp_client, "DISCOVER_TIMEOUT_S", 10)
+    waits: list[tuple[str, float]] = []
+
+    def silent(self: Any, message: Message, *, timeout: float, headers: Any) -> Message:
+        waits.append((message["method"], round(timeout)))
+        raise TimeoutError
+
+    monkeypatch.setattr(getattr(http_loader, transport), "request", silent)
+    sse = transport == "SseTransport"
+    server = serve(endpoint=SSE_ENDPOINT) if sse else serve()
+    with pytest.raises(LoaderError, match="no response to initialize within 30 s"):
+        load_http(f"{server.url}/{'sse' if sse else 'mcp'}")
+    assert waits == [("server/discover", 10), ("initialize", 30)]
+    assert "Waiting" not in capsys.readouterr().err
+
+
+def test_a_remote_server_that_is_slow_at_first_is_asked_again(serve: Any) -> None:
+    refused = {"code": -32022, "message": "no", "data": {"supported": [MODERN]}}
+    asked: list[str] = []
+
+    def post(exchange: Exchange, message: Message) -> None:
+        asked.append(message["method"])
+        if asked == ["server/discover"]:
+            time.sleep(1)
+        if message["method"] == "initialize":
+            reply = {"jsonrpc": "2.0", "id": message["id"], "error": refused}
+            exchange.send(200, json.dumps(reply).encode())
+        else:
+            answer_as_json(exchange, message)
+
+    server = serve(MODERN_MCP, post=post)
+    assert load_http(f"{server.url}/mcp").manifest.server_name == "fake-http"
+    assert asked[:3] == ["server/discover", "initialize", "server/discover"]

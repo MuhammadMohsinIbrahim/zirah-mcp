@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,8 @@ from zirah.analyzers.d1_tool_poisoning import ToolPoisoning
 from zirah.cli import EXIT_CLEAN, EXIT_ERROR, EXIT_FINDINGS, app
 from zirah.discover import DiscoveredServer
 from zirah.egress import remote_label
-from zirah.loaders.stdio import EXEC_WARNING
+from zirah.loaders import mcp_client
+from zirah.loaders.stdio import EXEC_WARNING, load_stdio
 from zirah.models import Engine, Finding, Manifest, Module, ScanSession
 from zirah.scan import scan_all
 
@@ -104,6 +106,20 @@ def test_configured_arguments_run_but_results_are_redacted() -> None:
     (entry,) = run.entries
     assert entry.status == "scanned"
     assert TOKEN not in squashed(run.session.model_dump_json())
+
+
+def test_a_silent_server_is_named_and_the_others_are_scanned(
+    remote: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mcp_client, "DISCOVER_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(scan_mod, "load_stdio", partial(load_stdio, start_timeout=0.8))
+    name = f"quiet{chr(27)}[31m"
+    run = scan_all([stdio(name, "cursor", "--hang"), http("remote", remote)], allow_exec=True)
+    assert [entry.status for entry in run.entries] == ["failed", "scanned"]
+    assert "the server did not answer within 0.8 s" in run.entries[0].message
+    output = capsys.readouterr()
+    assert r"Waiting for the server cursor/quiet\u001b[31m to start (up to 0.8 s)." in output.err
+    assert output.out == ""
 
 
 # --- CLI -----------------------------------------------------------------------------------------
